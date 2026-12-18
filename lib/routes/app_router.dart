@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../core/constants.dart';
+import '../core/utils/admin_route_access.dart';
 import '../screens/admin/admin_cricket_match_screen.dart';
 import '../screens/admin/admin_cricket_scoring_screen.dart';
 import '../screens/admin/admin_dashboard_screen.dart';
@@ -62,6 +63,9 @@ GoRouter buildRouter(AuthState authState) {
 
       if (!authState.isAdmin && !goingToLogin) return '/admin/login';
       if (authState.isAdmin && goingToLogin) return '/admin';
+      // A scorer account only gets the dashboard, the match list of its own
+      // sports and a match's setup / scoring pages.
+      if (authState.isAdmin && !mayOpenAdminPage(state.uri, authState.access)) return '/admin';
       return null;
     },
     routes: [

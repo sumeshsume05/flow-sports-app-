@@ -13,6 +13,7 @@ import '../../core/design/app_spacing.dart';
 import '../../core/sports.dart';
 import '../../core/utils/match_export.dart';
 import '../../core/utils/reset_summary.dart';
+import '../../models/admin_access.dart';
 import '../../models/match.dart';
 import '../../services/firestore_service.dart';
 import '../../state/announcement_state.dart';
@@ -272,6 +273,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final scheme = Theme.of(context).colorScheme;
     final seasonState = context.watch<SeasonState>();
     final season = seasonState.activeSeasonId;
+    final auth = context.watch<AuthState>();
+    // A scorer account only runs matches: a small dashboard of its own, with
+    // none of the owner's seasons / teams / schedule / reset / settings.
+    if (!auth.isOwner) return ScorerDashboard(access: auth.access, season: season);
 
     return Scaffold(
       appBar: AppBar(
@@ -581,4 +586,84 @@ class _CategoryActions extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The dashboard a scorer account sees: only the matches of the sports it may
+/// run, nothing else.
+class ScorerDashboard extends StatelessWidget {
+  final AdminAccess access;
+  final String? season;
+
+  const ScorerDashboard({super.key, required this.access, required this.season});
+
+  @override
+  Widget build(BuildContext context) {
+    final sports = access.scoringSports(Sport.all);
+    final textTheme = Theme.of(context).textTheme;
+    Widget body;
+    if (sports.isEmpty) {
+      body = const _ScorerNote(
+        'This account is signed in as a scorer but has no sport assigned yet. '
+        'Ask the owner to add the sports you may score.',
+      );
+    } else if (season == null) {
+      body = const _ScorerNote('No season is active yet — ask the owner to set one up.');
+    } else {
+      body = ListView(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        children: [
+          Text('Scorer', style: textTheme.titleMedium),
+          const SizedBox(height: AppSpacing.xs),
+          Text('Open a match to set it up, score it ball by ball and save the result.',
+              style: textTheme.bodySmall),
+          const SizedBox(height: AppSpacing.md),
+          for (final sport in sports)
+            for (final category in Category.all)
+              Card(
+                child: ListTile(
+                  leading: Icon(sportConfig(sport).icon),
+                  title: Text('${categoryLabel(category)} ${sportConfig(sport).label} — matches'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/admin/matches?sport=$sport&category=$category'),
+                ),
+              ),
+        ],
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Scoring'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.visibility_outlined),
+            tooltip: 'View live app',
+            onPressed: () => context.go('/'),
+          ),
+          IconButton(
+            icon: const Icon(Icons.logout),
+            tooltip: 'Sign out',
+            onPressed: () async {
+              await context.read<AuthState>().signOut();
+              if (context.mounted) context.go('/');
+            },
+          ),
+        ],
+      ),
+      body: body,
+    );
+  }
+}
+
+class _ScorerNote extends StatelessWidget {
+  final String text;
+
+  const _ScorerNote(this.text);
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Text(text, textAlign: TextAlign.center),
+        ),
+      );
 }

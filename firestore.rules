@@ -7,6 +7,42 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
+    // Roles. admins/{uid} may carry `role` ('owner' | 'scorer') and, for a
+    // scorer, `sports` (e.g. ['cricket']). An admin doc with NO role field —
+    // every admin created before roles existed — is an owner, so nobody is
+    // locked out. Any other role value matches neither function below and so
+    // has no write powers. Admin docs are only ever edited in the console.
+    function adminData() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data;
+    }
+
+    // Full control: seasons, teams, schedule / bracket creation, deletes,
+    // resets, settings, chat moderation.
+    function isOwner() {
+      return isAdmin() && (!('role' in adminData()) || adminData().role == 'owner');
+    }
+
+    function isScorer() {
+      return isAdmin() && 'role' in adminData() && adminData().role == 'scorer';
+    }
+
+    // May run the matches of [sport]: an owner always, a scorer only for the
+    // sports listed on their admin doc.
+    function canScore(sport) {
+      return isOwner() ||
+        (isScorer() && 'sports' in adminData() && adminData().sports is list &&
+          sport in adminData().sports);
+    }
+
+    // canScore for a match given by id (its sport is read from the match doc).
+    // An owner never needs that read; for a scorer the match must still exist.
+    function canScoreMatch(matchId) {
+      return isOwner() ||
+        (isScorer() &&
+          exists(/databases/$(database)/documents/matches/$(matchId)) &&
+          canScore(get(/databases/$(database)/documents/matches/$(matchId)).data.sport));
+    }
+
     function isValidStatus(s) {
       return s in ['upcoming', 'live', 'completed'];
     }
@@ -61,14 +97,20 @@ service cloud.firestore {
 
     match /teams/{teamId} {
       allow read: if true;
-      allow create, update, delete: if isAdmin();
+      allow create, update, delete: if isOwner();
     }
 
     match /matches/{matchId} {
       allow read: if true;
-      allow create, update: if isAdmin() &&
+      // Creating and deleting matches is owner-only. A scorer may update a
+      // match of a sport they run (and cannot move it to another sport).
+      allow create: if isOwner() &&
         (!('status' in request.resource.data) || isValidStatus(request.resource.data.status));
-      allow delete: if isAdmin();
+      allow update: if (isOwner() ||
+          (isScorer() && 'sport' in resource.data && canScore(resource.data.sport) &&
+            request.resource.data.sport == resource.data.sport)) &&
+        (!('status' in request.resource.data) || isValidStatus(request.resource.data.status));
+      allow delete: if isOwner();
 
       // Viewers may react/undo (bump reaction counts up or down) with no
       // admin auth required — no other field may be touched by this path.
@@ -83,12 +125,12 @@ service cloud.firestore {
 
       match /commentary/{entryId} {
         allow read: if true;
-        allow create: if isAdmin() &&
+        allow create: if canScoreMatch(matchId) &&
           request.resource.data.text is string &&
           request.resource.data.text.size() > 0 &&
           request.resource.data.text.size() <= 200 &&
           request.resource.data.createdAt == request.time;
-        allow update, delete: if isAdmin();
+        allow update, delete: if canScoreMatch(matchId);
       }
 
       // Live-score +/- point log — append-only: a wrong tap is corrected by
@@ -98,13 +140,13 @@ service cloud.firestore {
       // match): then the orphaned entries can go.
       match /pointLog/{entryId} {
         allow read: if true;
-        allow create: if isAdmin() &&
+        allow create: if canScoreMatch(matchId) &&
           request.resource.data.team in ['A', 'B'] &&
           request.resource.data.scoreA is int && request.resource.data.scoreA >= 0 &&
           request.resource.data.scoreB is int && request.resource.data.scoreB >= 0 &&
           request.resource.data.createdAt == request.time;
         allow update: if false;
-        allow delete: if isAdmin() &&
+        allow delete: if isOwner() &&
           !exists(/databases/$(database)/documents/matches/$(matchId));
       }
 
@@ -113,19 +155,20 @@ service cloud.firestore {
       // follows" feature. A new ball must carry a real server timestamp.
       match /balls/{ballId} {
         allow read: if true;
-        allow create: if isAdmin() && validBall(request.resource.data) &&
+        allow create: if canScoreMatch(matchId) && validBall(request.resource.data) &&
           request.resource.data.createdAt == request.time;
-        allow update: if isAdmin() && validBall(request.resource.data);
-        allow delete: if isAdmin();
+        allow update: if canScoreMatch(matchId) && validBall(request.resource.data);
+        // An owner can also clear balls after the match itself is gone (reset).
+        allow delete: if canScoreMatch(matchId);
       }
 
       // Audit trail of ball edits/deletes/undos: admin-readable, create-only.
       // Like the pointLog it can only be cleared once the match itself is gone.
       match /ballEdits/{editId} {
         allow read: if isAdmin();
-        allow create: if isAdmin() && request.resource.data.editedAt == request.time;
+        allow create: if canScoreMatch(matchId) && request.resource.data.editedAt == request.time;
         allow update: if false;
-        allow delete: if isAdmin() &&
+        allow delete: if isOwner() &&
           !exists(/databases/$(database)/documents/matches/$(matchId));
       }
     }
@@ -137,12 +180,12 @@ service cloud.firestore {
 
     match /config/{docId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if isOwner();
     }
 
     match /seasons/{seasonId} {
       allow read: if true;
-      allow create, update: if isAdmin();
+      allow create, update: if isOwner();
       allow delete: if false; // seasons are never deleted, to protect tournament history
     }
 
@@ -162,7 +205,7 @@ service cloud.firestore {
         request.resource.data.createdAt == request.time &&
         request.resource.data.season is string;
       // Messages are immutable to viewers once posted; admin can moderate.
-      allow update, delete: if isAdmin();
+      allow update, delete: if isOwner();
     }
 
     // One doc per device (doc id = the device's own locally-generated,
@@ -171,7 +214,7 @@ service cloud.firestore {
     // (same trust level as reactions/chat), but only admin can read —
     // there's no reason to expose the raw device list to viewers.
     match /presence/{deviceId} {
-      allow read: if isAdmin();
+      allow read: if isOwner();
       allow create: if request.resource.data.deviceId == deviceId &&
         request.resource.data.firstSeenAt == request.time &&
         request.resource.data.lastSeenAt == request.time;
