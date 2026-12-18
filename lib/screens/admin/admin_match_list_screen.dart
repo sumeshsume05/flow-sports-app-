@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/design/app_spacing.dart';
 import '../../core/utils/delete_warning.dart';
 import '../../core/utils/match_grouping.dart';
 import '../../models/match.dart';
 import '../../services/firestore_service.dart';
+import '../../state/auth_state.dart';
 import '../../widgets/confirm_dialog.dart';
 import '../../widgets/match_card.dart';
 import '../../widgets/match_section_header.dart';
@@ -43,13 +45,18 @@ class AdminMatchListScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Creating and deleting matches is owner-only; a scorer account only runs
+    // the matches that already exist.
+    final isOwner = context.watch<AuthState>().isOwner;
     return Scaffold(
       appBar: AppBar(title: const Text('Matches')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.push('/admin/matches/new?sport=$sport&category=$category'),
-        icon: const Icon(Icons.add),
-        label: const Text('New match'),
-      ),
+      floatingActionButton: isOwner
+          ? FloatingActionButton.extended(
+              onPressed: () => context.push('/admin/matches/new?sport=$sport&category=$category'),
+              icon: const Icon(Icons.add),
+              label: const Text('New match'),
+            )
+          : null,
       body: StreamBuilder<List<Match>>(
         stream: _matchesStream,
         builder: (context, snapshot) {
@@ -58,10 +65,12 @@ class AdminMatchListScreen extends StatelessWidget {
           }
           final matches = snapshot.data!;
           if (matches.isEmpty) {
-            return const Center(
+            return Center(
               child: Padding(
-                padding: EdgeInsets.all(AppSpacing.lg),
-                child: Text('No matches yet — generate a schedule from the dashboard first.'),
+                padding: const EdgeInsets.all(AppSpacing.lg),
+                child: Text(isOwner
+                    ? 'No matches yet — generate a schedule from the dashboard first.'
+                    : 'No matches yet — the owner has to generate the schedule first.'),
               ),
             );
           }
@@ -76,10 +85,12 @@ class AdminMatchListScreen extends StatelessWidget {
                     match: m,
                     onTap: () => context.push('/admin/matches/${m.id}/edit?sport=${m.sport}'),
                     showReactions: false,
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline),
-                      onPressed: () => _confirmDelete(context, m),
-                    ),
+                    trailing: isOwner
+                        ? IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () => _confirmDelete(context, m),
+                          )
+                        : null,
                   ),
               ],
             ],

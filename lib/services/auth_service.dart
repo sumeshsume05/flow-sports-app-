@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../core/constants.dart';
+import '../models/admin_access.dart';
 
 /// Admin status is determined by the existence of an admins/{uid} allowlist
 /// doc (not custom claims) — simpler for a solo maintainer to operate: adding
@@ -24,10 +25,14 @@ class AuthService {
 
   Future<void> signOut() => _auth.signOut();
 
-  Future<bool> isCurrentUserAdmin() async {
+  Future<bool> isCurrentUserAdmin() async => (await currentAccess()).isAdmin;
+
+  /// What the signed-in account may do (see [AdminAccess]); `none` when signed
+  /// out or when the account has no admins/{uid} doc.
+  Future<AdminAccess> currentAccess() async {
     final user = _auth.currentUser;
-    if (user == null) return false;
+    if (user == null) return AdminAccess.none;
     final doc = await _db.collection(adminsCollection).doc(user.uid).get();
-    return doc.exists;
+    return doc.exists ? AdminAccess.fromDoc(doc.data() ?? {}) : AdminAccess.none;
   }
 }

@@ -244,10 +244,10 @@ class _MessageBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    // Moderation is admin-only — same authorization already gating the
-    // admin screens elsewhere in the app, just consumed here from a viewer
-    // screen since chat itself needs no login.
-    final isAdmin = context.watch<AuthState>().isAdmin;
+    // Moderation is owner-only (a scorer can only run matches) — same
+    // authorization already gating the admin screens elsewhere in the app,
+    // just consumed here from a viewer screen since chat itself needs no login.
+    final isAdmin = context.watch<AuthState>().isOwner;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.sm),

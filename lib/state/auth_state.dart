@@ -3,13 +3,22 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
+import '../models/admin_access.dart';
 import '../services/auth_service.dart';
 
 class AuthState extends ChangeNotifier {
   final AuthService _authService;
 
   User? user;
-  bool isAdmin = false;
+  AdminAccess access = AdminAccess.none;
+
+  /// Any admin account (owner or scorer).
+  bool get isAdmin => access.isAdmin;
+
+  /// Full control: seasons, teams, schedules, resets, settings.
+  bool get isOwner => access.isOwner;
+
+  bool canScore(String sport) => access.canScore(sport);
   bool isLoading = true;
 
   StreamSubscription<User?>? _sub;
@@ -20,7 +29,7 @@ class AuthState extends ChangeNotifier {
 
   Future<void> _onAuthChanged(User? newUser) async {
     user = newUser;
-    isAdmin = newUser == null ? false : await _authService.isCurrentUserAdmin();
+    access = newUser == null ? AdminAccess.none : await _authService.currentAccess();
     isLoading = false;
     notifyListeners();
   }
@@ -32,7 +41,7 @@ class AuthState extends ChangeNotifier {
     try {
       await _authService.signIn(email: email, password: password);
       user = _authService.currentUser;
-      isAdmin = await _authService.isCurrentUserAdmin();
+      access = await _authService.currentAccess();
       isLoading = false;
       notifyListeners();
       if (!isAdmin) {
