@@ -7,7 +7,7 @@ import '../../models/standing_row.dart';
 /// changes needed there. A possible decider `KOF3` is never created here —
 /// see [generateFinalGame3], triggered explicitly by the admin only if Games
 /// 1 and 2 split 1-1.
-List<Match> _finalGames({
+List<Match> buildFinalGames({
   required TeamRef teamA,
   required TeamRef teamB,
   required MatchSource teamASource,
@@ -76,7 +76,7 @@ List<Match> _finalGames({
 }
 
 /// Generates the 3rd Final game — only needed when a best-of-3 Final (see
-/// [_finalGames]) splits 1-1 after Games 1 and 2. Admin-triggered explicitly
+/// [buildFinalGames]) splits 1-1 after Games 1 and 2. Admin-triggered explicitly
 /// (mirrors round_robin.generateTiebreakerMatches' "schedule one more match
 /// on demand" pattern) rather than auto-created, since it's only sometimes
 /// needed. Teams are passed in directly, not as a [MatchSource] lookup,
@@ -112,7 +112,7 @@ Match generateFinalGame3({
 ///   KO2: Seed 3 vs Seed 4 -> winner advances to KO3
 ///   KO3: loser of KO1 vs winner of KO2 -> winner advances to the Final
 ///   KOF: winner of KO1 vs winner of KO3 (or KOF1/KOF2[/KOF3] — see
-///   [_finalGames] — when the admin picked a best-of-3 Final)
+///   [buildFinalGames] — when the admin picked a best-of-3 Final)
 ///
 /// Call this once the league stage is complete for a category, after the admin
 /// has confirmed seed order (see standings_calculator.topFourHasAmbiguousTie).
@@ -189,7 +189,7 @@ List<Match> generateKnockoutMatches({
     notifyTopic: '${sport}_$category',
   );
 
-  final finalGames = _finalGames(
+  final finalGames = buildFinalGames(
     teamA: TeamRef.tbd,
     teamB: TeamRef.tbd,
     teamASource: const MatchSource.winnerOf('KO1'),
@@ -220,7 +220,7 @@ List<Match> generateKnockoutMatchesForTwo({
   final seed1 = twoSeeds[0];
   final seed2 = twoSeeds[1];
 
-  return _finalGames(
+  return buildFinalGames(
     teamA: TeamRef(teamId: seed1.teamId, name: seed1.teamName),
     teamB: TeamRef(teamId: seed2.teamId, name: seed2.teamName),
     teamASource: const MatchSource.seed(1),
@@ -269,7 +269,7 @@ List<Match> generateKnockoutMatchesForThree({
     notifyTopic: '${sport}_$category',
   );
 
-  final finalGames = _finalGames(
+  final finalGames = buildFinalGames(
     // Seed 1 has a bye — known directly, not a TBD slot.
     teamA: TeamRef(teamId: seed1.teamId, name: seed1.teamName),
     teamB: TeamRef.tbd,
@@ -360,6 +360,11 @@ List<Match> resolveDependentSlots({
           notes: m.notes,
           notifyTopic: m.notifyTopic,
           tiebreakerRound: m.tiebreakerRound,
+          seriesCode: m.seriesCode,
+          seriesGame: m.seriesGame,
+          seriesBestOf: m.seriesBestOf,
+          seriesVoid: m.seriesVoid,
+          seriesKeep: m.seriesKeep,
         ),
       );
     }
@@ -426,6 +431,11 @@ List<Match> unresolveDependentSlots(String code, List<Match> dependents) {
         notes: m.notes,
         notifyTopic: m.notifyTopic,
         tiebreakerRound: m.tiebreakerRound,
+        seriesCode: m.seriesCode,
+        seriesGame: m.seriesGame,
+        seriesBestOf: m.seriesBestOf,
+        seriesVoid: m.seriesVoid,
+        seriesKeep: m.seriesKeep,
       ),
   ];
 }

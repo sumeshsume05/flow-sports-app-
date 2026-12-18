@@ -182,6 +182,26 @@ class Match {
   /// this field first.
   final String? resultType;
 
+  /// Cricket knockout series (Best of 3 / Best of 5). Every game of a series
+  /// is its own match; [seriesCode] is the round's code (e.g. 'SF1') shared by
+  /// all of them — later rounds name the *series* as their source, so the
+  /// winner moves on only once the series is decided. Null for a single match.
+  /// [seriesGame] is this game's number (1-based), [seriesBestOf] the series
+  /// length (3 or 5).
+  final String? seriesCode;
+  final int? seriesGame;
+  final int? seriesBestOf;
+
+  /// True once the series is already won and this game is no longer needed.
+  /// The game stays `upcoming` (nothing is deleted) but is hidden from play.
+  final bool seriesVoid;
+
+  /// True when the admin chose to play a "not needed" game anyway, so it is
+  /// never marked not-needed again.
+  final bool seriesKeep;
+
+  bool get inSeries => seriesCode != null;
+
   Match({
     required this.id,
     required this.sport,
@@ -221,6 +241,11 @@ class Match {
     this.liveText,
     this.tieDecision,
     this.resultType,
+    this.seriesCode,
+    this.seriesGame,
+    this.seriesBestOf,
+    this.seriesVoid = false,
+    this.seriesKeep = false,
   });
 
   factory Match.fromFirestore(DocumentSnapshot<Map<String, dynamic>> doc) {
@@ -271,6 +296,11 @@ class Match {
       liveText: data['liveText'] as String?,
       tieDecision: data['tieDecision'] as String?,
       resultType: data['resultType'] as String?,
+      seriesCode: data['seriesCode'] as String?,
+      seriesGame: data['seriesGame'] as int?,
+      seriesBestOf: data['seriesBestOf'] as int?,
+      seriesVoid: data['seriesVoid'] as bool? ?? false,
+      seriesKeep: data['seriesKeep'] as bool? ?? false,
     );
   }
 
@@ -300,6 +330,12 @@ class Match {
         // Cricket only: written when the match is created so it keeps these
         // rules even if the tournament default changes later.
         if (rules != null) 'rules': rules!.toMap(),
+        // Cricket knockout series only.
+        if (seriesCode != null) ...{
+          'seriesCode': seriesCode,
+          'seriesGame': seriesGame,
+          'seriesBestOf': seriesBestOf,
+        },
       };
 
   /// A copy of this match carrying [newRules]. Used to stamp a cricket
@@ -343,6 +379,11 @@ class Match {
         liveText: liveText,
         tieDecision: tieDecision,
         resultType: resultType,
+        seriesCode: seriesCode,
+        seriesGame: seriesGame,
+        seriesBestOf: seriesBestOf,
+        seriesVoid: seriesVoid,
+        seriesKeep: seriesKeep,
       );
 
   /// A match counts as played only when it is both marked completed *and*

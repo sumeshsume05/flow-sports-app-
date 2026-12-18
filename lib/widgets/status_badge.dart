@@ -9,15 +9,20 @@ import '../models/match.dart';
 class StatusBadge extends StatelessWidget {
   final MatchStatus status;
 
-  const StatusBadge({super.key, required this.status});
+  /// A series game nobody needs any more (the series is already won).
+  final bool notNeeded;
+
+  const StatusBadge({super.key, required this.status, this.notNeeded = false});
 
   @override
   Widget build(BuildContext context) {
-    final (color, label) = switch (status) {
-      MatchStatus.live => (AppColors.liveRed, 'LIVE'),
-      MatchStatus.completed => (AppColors.winGreen, 'DONE'),
-      MatchStatus.upcoming => (Colors.blueGrey, 'UPCOMING'),
-    };
+    final (color, label) = notNeeded
+        ? (Colors.grey, 'NOT NEEDED')
+        : switch (status) {
+            MatchStatus.live => (AppColors.liveRed, 'LIVE'),
+            MatchStatus.completed => (AppColors.winGreen, 'DONE'),
+            MatchStatus.upcoming => (Colors.blueGrey, 'UPCOMING'),
+          };
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 3),

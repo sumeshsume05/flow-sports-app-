@@ -11,6 +11,7 @@ import '../core/test_lab/test_scenarios.dart';
 import '../core/utils/bracket_resolver.dart';
 import '../models/match.dart';
 import '../models/team.dart';
+import 'cricket_knockout.dart';
 import 'firestore_service.dart';
 
 /// Test data for the admin's Test Lab. EVERYTHING here is scoped to
@@ -232,7 +233,7 @@ class TestLabService {
         !hasDecider) {
       return 'The best-of-3 Final is 1–1. Schedule the decider (Game 3) in Generate Bracket, then play it.';
     }
-    if (all.every((m) => m.result != null)) return 'The whole knockout is played.';
+    if (all.every((m) => m.result != null || m.seriesVoid)) return 'The whole knockout is played.';
     return null;
   }
 
@@ -247,7 +248,6 @@ class TestLabService {
   Future<String?> _playCricketMatch(
     Match m,
     Random rnd, {
-    List<Match> otherKnockout = const [],
     bool forceTie = false,
   }) async {
     final teamA = Team.fromFirestore(await _db.collection(teamsCollection).doc(m.teamA.teamId).get());
@@ -352,28 +352,24 @@ class TestLabService {
       await batch.commit();
     }
 
+    // Same planning the scorer's Save Result uses, so series and byes behave
+    // exactly like real matches.
     var slotWrites = <SlotWrite>[];
+    var voids = <String, bool>{};
     if (isKnockout) {
-      final completed = Match(
-        id: m.id,
-        sport: m.sport,
-        category: m.category,
-        season: m.season,
-        stage: m.stage,
-        matchNumber: m.matchNumber,
-        label: m.label,
-        matchCode: m.matchCode,
-        teamA: m.teamA,
-        teamB: m.teamB,
+      final plan = await planKnockoutAdvance(
+        _firestoreService,
+        m,
         scoreA: fields['scoreA'] as int,
         scoreB: fields['scoreB'] as int,
         result: fields['result'] == 'teamA' ? MatchResult.teamA : MatchResult.teamB,
-        status: MatchStatus.completed,
-        notifyTopic: m.notifyTopic,
       );
-      slotWrites = dependentSlotWrites(completed: completed, otherKnockoutMatches: otherKnockout);
+      if (plan.problem != null) return plan.problem;
+      slotWrites = plan.writes;
+      voids = plan.voids;
     }
-    await _firestoreService.finishCricketMatch(m.id, resultFields: fields, slotWrites: slotWrites);
+    await _firestoreService.finishCricketMatch(m.id,
+        resultFields: fields, slotWrites: slotWrites, seriesVoids: voids);
     return null;
   }
 
@@ -406,18 +402,18 @@ class TestLabService {
       {Random? random, bool forceTie = false}) async {
     final rnd = random ?? Random();
     var played = 0;
-    for (var guard = 0; guard < 20; guard++) {
+    for (var guard = 0; guard < 150; guard++) {
       final all = (await _matches(sport, season).where('stage', isEqualTo: 'knockout').get())
           .docs
           .map(Match.fromFirestore)
           .toList()
         ..sort((a, b) => a.matchNumber.compareTo(b.matchNumber));
       final next = all
-          .where((m) => m.result == null && m.teamA.teamId != null && m.teamB.teamId != null)
+          .where((m) =>
+              m.result == null && !m.seriesVoid && m.teamA.teamId != null && m.teamB.teamId != null)
           .firstOrNull;
       if (next == null) return (played: played, note: _knockoutNote(all));
-      final problem = await _playCricketMatch(next, rnd,
-          otherKnockout: all.where((m) => m.id != next.id).toList(), forceTie: forceTie);
+      final problem = await _playCricketMatch(next, rnd, forceTie: forceTie);
       if (problem != null) return (played: played, note: problem);
       played++;
     }

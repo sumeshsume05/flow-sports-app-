@@ -1,7 +1,9 @@
 import '../../models/match.dart';
+import '../cricket/knockout_series.dart';
 
 /// Final placement for a completed knockout bracket, whatever its shape
-/// (2/3/4 teams — see bracket_resolver.dart). [semifinalists] is the teams
+/// (2/3/4 teams — see bracket_resolver.dart — or a 5-16 team knockout whose
+/// Semifinals are SF1/SF2). [semifinalists] is the teams
 /// who reached the knockout stage but never the Final — 2 of them for the
 /// 4-team shape, 1 for the 3-team shape (Seed 1 had a bye), none for the
 /// 2-team shape (just a Final, nobody else to show).
@@ -41,13 +43,14 @@ Podium? computePodium(List<Match> knockoutMatches) {
     return null;
   }
 
-  final koF = byCode('KOF');
+  // Each round is one match or (cricket) a Best of 3 / 5 series — either way
+  // the outcome says who won it and who lost it.
+  KnockoutOutcome outcome(String code) => knockoutOutcome(code, knockoutMatches);
+
+  // Badminton's older best-of-3 Final: KOF1/KOF2[/KOF3], not stored as a series.
   final kof1 = byCode('KOF1');
   final kof2 = byCode('KOF2');
   final kof3 = byCode('KOF3');
-  final ko3 = byCode('KO3');
-  final ko2 = byCode('KO2');
-  final ko1 = byCode('KO1');
   bool decided(Match? m) => m != null && m.hasFinalResult && m.result != MatchResult.tie;
 
   TeamRef winnerOf(Match m) => m.result == MatchResult.teamA ? m.teamA : m.teamB;
@@ -55,7 +58,13 @@ Podium? computePodium(List<Match> knockoutMatches) {
 
   TeamRef champion;
   TeamRef runnerUp;
-  if (kof1 != null) {
+  final finalRound = outcome('KOF');
+  if (finalRound.exists) {
+    // Single Final, or a Final played as a series.
+    if (!finalRound.decided) return null;
+    champion = finalRound.winner!;
+    runnerUp = finalRound.loser!;
+  } else if (kof1 != null) {
     // Best-of-3 Final: whoever wins 2 of the (up to 3) games is champion.
     // teamA/teamB are identical across all games in the series (shared
     // teamASource/teamBSource at generation time), so either game's refs
@@ -76,21 +85,27 @@ Podium? computePodium(List<Match> knockoutMatches) {
       runnerUp = loserOf(kof3);
     }
   } else {
-    // Single Final.
-    if (!decided(koF)) return null;
-    champion = winnerOf(koF!);
-    runnerUp = loserOf(koF);
+    return null;
   }
 
+  final sf1 = outcome('SF1');
+  final sf2 = outcome('SF2');
+  final ko1 = outcome('KO1');
+  final ko2 = outcome('KO2');
+  final ko3 = outcome('KO3');
   final List<TeamRef> semifinalists;
-  if (ko2 != null && ko3 != null) {
+  if (sf1.exists && sf2.exists) {
+    // Bigger knockout (5-16 teams): the two Semifinal losers.
+    if (!sf1.decided || !sf2.decided) return null;
+    semifinalists = [sf1.loser!, sf2.loser!];
+  } else if (ko2.exists && ko3.exists) {
     // 4-team shape.
-    if (!decided(ko3) || !decided(ko2)) return null;
-    semifinalists = [loserOf(ko3), loserOf(ko2)];
-  } else if (ko1 != null) {
+    if (!ko3.decided || !ko2.decided) return null;
+    semifinalists = [ko3.loser!, ko2.loser!];
+  } else if (ko1.exists) {
     // 3-team shape — Seed 1 had a bye, so only KO1's loser is a "3rd place".
-    if (!decided(ko1)) return null;
-    semifinalists = [loserOf(ko1)];
+    if (!ko1.decided) return null;
+    semifinalists = [ko1.loser!];
   } else {
     // 2-team shape — nobody else to show.
     semifinalists = const [];

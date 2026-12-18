@@ -97,6 +97,13 @@ List<TestScenario> testScenariosFor(String sport) {
         sectionSizes: [4, 4, 4],
       ),
       const TestScenario(
+        id: 't10s2',
+        title: '10 teams — 2 sections of 5',
+        description: '10 league matches per section, 20 in total. Try 3 qualifiers per section (6 teams, byes).',
+        teams: 10,
+        sectionSizes: [5, 5],
+      ),
+      const TestScenario(
         id: 't4unequal',
         title: '4 teams — unequal squads (5, 6, 8, 11)',
         description: 'Tests the unequal-squad and not-enough-bowlers warnings.',

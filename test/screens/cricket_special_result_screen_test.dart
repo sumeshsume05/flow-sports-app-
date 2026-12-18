@@ -13,7 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 late FakeFirebaseFirestore db;
 
-Future<void> _seed({String stage = 'league'}) async {
+Future<void> _seed({String stage = 'league', Map<String, dynamic> extra = const {}}) async {
   db = FakeFirebaseFirestore();
   List<Map<String, dynamic>> players(String p) =>
       [for (var i = 1; i <= 4; i++) Player(id: '$p$i', name: '${p.toUpperCase()}$i').toMap()];
@@ -24,6 +24,7 @@ Future<void> _seed({String stage = 'league'}) async {
     'label': 'Match 1', 'matchCode': stage == 'knockout' ? 'KOF' : 'L1', 'status': 'upcoming', 'notifyTopic': '',
     'teamA': {'teamId': 'tA', 'name': 'Reds'}, 'teamB': {'teamId': 'tB', 'name': 'Blues'},
     'rules': const CricketRules(overs: 2).toMap(),
+    ...extra,
   });
 }
 
@@ -79,6 +80,41 @@ void main() {
         expect(back['status'], 'upcoming');
         expect(back['resultType'], isNull);
         expect(find.text('No result'), findsOneWidget);
+      });
+
+      testWidgets('a "not needed" series game explains itself and can be played anyway', (tester) async {
+        await _seed(stage: 'knockout', extra: {
+          'matchCode': 'SF1_G3',
+          'seriesCode': 'SF1',
+          'seriesGame': 3,
+          'seriesBestOf': 3,
+          'seriesVoid': true,
+          // A fully set-up match, so only "not needed" can be what blocks scoring.
+          'toss': {'winner': 'A', 'elected': 'bat'},
+          'lineupA': ['a1', 'a2', 'a3', 'a4'],
+          'lineupB': ['b1', 'b2', 'b3', 'b4'],
+        });
+        await _pump(tester, size);
+        expect(find.textContaining('series has already been won'), findsOneWidget);
+        // Walkover / no-result are not offered, and scoring cannot start.
+        expect(find.text('Not played normally?'), findsNothing);
+        final start = tester.widget<ButtonStyleButton>(
+            find.ancestor(
+                of: find.text('Start scoring', skipOffstage: false),
+                matching: find.bySubtype<ButtonStyleButton>(skipOffstage: false)));
+        expect(start.onPressed, isNull);
+
+        await _tap(tester, find.text('Play this game anyway'));
+        final m = await _match(tester);
+        expect(m['seriesVoid'], false);
+        expect(m['seriesKeep'], true);
+        expect(find.textContaining('series has already been won'), findsNothing);
+        expect(find.text('Not played normally?'), findsOneWidget);
+        final again = tester.widget<ButtonStyleButton>(
+            find.ancestor(
+                of: find.text('Start scoring', skipOffstage: false),
+                matching: find.bySubtype<ButtonStyleButton>(skipOffstage: false)));
+        expect(again.onPressed, isNotNull);
       });
 
       testWidgets('cancelling changes nothing', (tester) async {

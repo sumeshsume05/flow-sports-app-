@@ -468,6 +468,75 @@ void main() {
       c.dispose();
     });
 
+    group('Best of 3 series scored by hand', () {
+      Future<void> seedSeries() async {
+        for (var n = 1; n <= 3; n++) {
+          await db.collection('matches').doc('g$n').set({
+            ..._matchDoc(id: 'g$n', stage: 'knockout', code: 'KO1_G$n', number: n),
+            'seriesCode': 'KO1',
+            'seriesGame': n,
+            'seriesBestOf': 3,
+          });
+        }
+        await db.collection('matches').doc('final').set(_matchDoc(
+              id: 'final',
+              stage: 'knockout',
+              code: 'KOF',
+              number: 4,
+              ready: false,
+              teamA: const {'teamId': null, 'name': null},
+              teamB: const {'teamId': 'tB', 'name': 'Blues'},
+              teamASource: const {'type': 'winner', 'seed': null, 'matchCode': 'KO1'},
+            ));
+      }
+
+      /// Plays game [id] with Reds batting first and winning (2 a ball vs 1 a ball).
+      Future<CricketScoringController> redsWin(String id) async {
+        final c = await _open(id);
+        await _startFirst(c);
+        for (var i = 0; i < 6; i++) {
+          await _add(c, (s) => _bat(s, 2));
+        }
+        await c.startInnings(_open1);
+        await pumpEventQueue();
+        for (var i = 0; i < 6 && c.state!.phase == ScoringPhase.scoring; i++) {
+          await _add(c, (s) => _bat(s, 1, bowler: 'a1'));
+        }
+        return c;
+      }
+
+      test('Save Result moves the winner on only when the series is won, and marks game 3 not needed',
+          () async {
+        await seedSeries();
+        final c1 = await redsWin('g1');
+        expect(await c1.finish(), isNull);
+        expect((await _match('final'))['teamA']['teamId'], isNull, reason: '1-0: not won yet');
+        expect((await _match('g3'))['seriesVoid'], isNot(true));
+        c1.dispose();
+
+        final c2 = await redsWin('g2');
+        expect(await c2.finish(), isNull);
+        expect((await _match('final'))['teamA']['teamId'], 'tA');
+        expect((await _match('g3'))['seriesVoid'], true);
+        c2.dispose();
+      });
+
+      test('Reopen on the deciding game takes the winner back and un-marks game 3', () async {
+        await seedSeries();
+        final c1 = await redsWin('g1');
+        await c1.finish();
+        c1.dispose();
+        final c2 = await redsWin('g2');
+        await c2.finish();
+        expect((await _match('g3'))['seriesVoid'], true);
+
+        expect(await c2.reopen(), isNull);
+        expect((await _match('final'))['teamA']['teamId'], isNull);
+        expect((await _match('g3'))['seriesVoid'], false);
+        c2.dispose();
+      });
+    });
+
     test('a tied knockout is not finished: it waits for a super over and nothing is advanced', () async {
       await seedBracket();
       final c = await playKo(first: 1, second: 1);

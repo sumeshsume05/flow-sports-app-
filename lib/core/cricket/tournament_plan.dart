@@ -1,12 +1,14 @@
 import '../../models/match.dart';
 import 'cricket_rules.dart';
+import 'knockout_series.dart';
 
 /// The kinds of match that can have their own over count.
-enum CricketStage { league, quarterfinal, semifinal, qualifier, finalGame, tiebreaker }
+enum CricketStage { league, roundOf16, quarterfinal, semifinal, qualifier, finalGame, tiebreaker }
 
 extension CricketStageLabel on CricketStage {
   String get label => switch (this) {
         CricketStage.league => 'League',
+        CricketStage.roundOf16 => 'Round of 16',
         CricketStage.quarterfinal => 'Quarterfinal',
         CricketStage.semifinal => 'Semifinal',
         CricketStage.qualifier => 'Qualifier',
@@ -28,12 +30,15 @@ CricketStage? cricketStageForMatch(MatchStage stage, String matchCode) {
     case MatchStage.friendly:
       return null; // practice match: uses the default overs
     case MatchStage.knockout:
-      if (matchCode.startsWith('KOF')) return CricketStage.finalGame;
-      if (matchCode == 'KO3') return CricketStage.qualifier;
-      if (matchCode == 'KO1' || matchCode == 'KO2' || matchCode.startsWith('SF')) {
+      // A series game ('SF1_G2') belongs to its round's stage.
+      final code = baseMatchCode(matchCode);
+      if (code.startsWith('KOF')) return CricketStage.finalGame;
+      if (code == 'KO3') return CricketStage.qualifier;
+      if (code == 'KO1' || code == 'KO2' || code.startsWith('SF')) {
         return CricketStage.semifinal;
       }
-      if (matchCode.startsWith('QF')) return CricketStage.quarterfinal;
+      if (code.startsWith('QF')) return CricketStage.quarterfinal;
+      if (code.startsWith('R16')) return CricketStage.roundOf16;
       return null;
   }
 }
@@ -46,7 +51,15 @@ List<CricketStage> knockoutStagesFor(int qualifiers) {
   if (qualifiers == 4) {
     return const [CricketStage.semifinal, CricketStage.qualifier, CricketStage.finalGame];
   }
-  return const [CricketStage.quarterfinal, CricketStage.semifinal, CricketStage.finalGame];
+  if (qualifiers <= 8) {
+    return const [CricketStage.quarterfinal, CricketStage.semifinal, CricketStage.finalGame];
+  }
+  return const [
+    CricketStage.roundOf16,
+    CricketStage.quarterfinal,
+    CricketStage.semifinal,
+    CricketStage.finalGame,
+  ];
 }
 
 /// A sensible most-overs-per-bowler for an innings of [overs]: 1 for a very
@@ -98,7 +111,10 @@ class CricketTournamentConfig {
   /// Extra best runners-up on top of [qualifiers] per section. Only allowed
   /// when every section has the same number of teams.
   final int wildcards;
-  final bool bestOfThreeFinal;
+
+  /// Series length per knockout stage: 3 = Best of 3, 5 = Best of 5. A stage
+  /// that is missing (or 1) is a single match.
+  final Map<CricketStage, int> seriesBestOf;
   final Map<CricketStage, int> stageOvers;
 
   const CricketTournamentConfig({
@@ -106,18 +122,31 @@ class CricketTournamentConfig {
     this.knockout = true,
     this.qualifiers = 4,
     this.wildcards = 0,
-    this.bestOfThreeFinal = false,
+    this.seriesBestOf = const {},
     this.stageOvers = const {},
   });
 
   bool get sectioned => sections > 1;
+
+  /// How many games a match of [stage] is played over (1 = single match).
+  int bestOf(CricketStage stage) => seriesBestOf[stage] ?? 1;
+
+  bool get bestOfThreeFinal => bestOf(CricketStage.finalGame) == 3;
+
+  /// Match code → series length, for every code a knockout of [qualifiers]
+  /// teams generates. Used to turn the plain bracket into series.
+  Map<String, int> seriesByMatchCode(Iterable<String> codes) => {
+        for (final c in codes)
+          if (cricketStageForMatch(MatchStage.knockout, c) case final st?)
+            if (bestOf(st) > 1) c: bestOf(st),
+      };
 
   CricketTournamentConfig copyWith({
     int? sections,
     bool? knockout,
     int? qualifiers,
     int? wildcards,
-    bool? bestOfThreeFinal,
+    Map<CricketStage, int>? seriesBestOf,
     Map<CricketStage, int>? stageOvers,
   }) =>
       CricketTournamentConfig(
@@ -125,7 +154,7 @@ class CricketTournamentConfig {
         knockout: knockout ?? this.knockout,
         qualifiers: qualifiers ?? this.qualifiers,
         wildcards: wildcards ?? this.wildcards,
-        bestOfThreeFinal: bestOfThreeFinal ?? this.bestOfThreeFinal,
+        seriesBestOf: seriesBestOf ?? this.seriesBestOf,
         stageOvers: stageOvers ?? this.stageOvers,
       );
 
@@ -134,7 +163,7 @@ class CricketTournamentConfig {
         'knockout': knockout,
         'qualifiers': qualifiers,
         'wildcards': wildcards,
-        'bestOfThreeFinal': bestOfThreeFinal,
+        'seriesBestOf': {for (final e in seriesBestOf.entries) e.key.name: e.value},
         'stageOvers': {for (final e in stageOvers.entries) e.key.name: e.value},
       };
 
@@ -142,12 +171,21 @@ class CricketTournamentConfig {
     if (map == null) return const CricketTournamentConfig();
     const d = CricketTournamentConfig();
     final raw = map['stageOvers'];
+    final rawSeries = map['seriesBestOf'];
+    final series = <CricketStage, int>{
+      if (rawSeries is Map)
+        for (final e in rawSeries.entries)
+          for (final st in CricketStage.values)
+            if (st.name == e.key && (e.value == 3 || e.value == 5)) st: e.value as int,
+      // Plans saved before series existed only knew a Best-of-3 Final.
+      if (rawSeries is! Map && map['bestOfThreeFinal'] == true) CricketStage.finalGame: 3,
+    };
     return CricketTournamentConfig(
       sections: map['sections'] as int? ?? d.sections,
       knockout: map['knockout'] as bool? ?? d.knockout,
       qualifiers: map['qualifiers'] as int? ?? d.qualifiers,
       wildcards: map['wildcards'] as int? ?? d.wildcards,
-      bestOfThreeFinal: map['bestOfThreeFinal'] as bool? ?? d.bestOfThreeFinal,
+      seriesBestOf: series,
       stageOvers: raw is Map
           ? {
               for (final e in raw.entries)
@@ -252,8 +290,50 @@ int knockoutMatchCount(int qualifiers) {
   return qualifiers - 1;
 }
 
-/// Knockout shapes the bracket generator can build today.
-bool knockoutSupported(int qualifiers) => qualifiers >= 2 && qualifiers <= 4;
+/// How many matches each knockout stage has for [qualifiers] teams when every
+/// round is a single match. A round with byes only counts the matches that are
+/// really played.
+Map<CricketStage, int> knockoutMatchesByStage(int qualifiers) {
+  if (qualifiers < 2) return const {};
+  if (qualifiers == 2) return const {CricketStage.finalGame: 1};
+  if (qualifiers == 3) return const {CricketStage.semifinal: 1, CricketStage.finalGame: 1};
+  if (qualifiers == 4) {
+    return const {
+      CricketStage.semifinal: 2,
+      CricketStage.qualifier: 1,
+      CricketStage.finalGame: 1,
+    };
+  }
+  final size = knockoutBracketSize(qualifiers);
+  final first = qualifiers - size ~/ 2; // first-round matches really played
+  if (size == 8) {
+    return {
+      CricketStage.quarterfinal: first,
+      CricketStage.semifinal: 2,
+      CricketStage.finalGame: 1,
+    };
+  }
+  return {
+    CricketStage.roundOf16: first,
+    CricketStage.quarterfinal: 4,
+    CricketStage.semifinal: 2,
+    CricketStage.finalGame: 1,
+  };
+}
+
+/// The most teams a knockout can have (a Round of 16 is the biggest first round).
+const maxKnockoutTeams = 16;
+
+/// Knockout shapes the bracket generator can build: 2 to 16 teams.
+bool knockoutSupported(int qualifiers) => qualifiers >= 2 && qualifiers <= maxKnockoutTeams;
+
+int knockoutBracketSize(int teams) {
+  var size = 2;
+  while (size < teams) {
+    size *= 2;
+  }
+  return size;
+}
 
 /// Works out what a plan will produce before anything is generated.
 ///
@@ -326,7 +406,6 @@ TournamentPreview previewTournament({
           blockers.add('At most ${sizes.length - 1} wildcard${sizes.length - 1 == 1 ? '' : 's'} '
               'with ${sizes.length} sections.');
         }
-        warnings.add('Wildcard knockouts will be generated in a later update.');
       }
       qualifiers = config.qualifiers * sizes.length + config.wildcards;
     } else {
@@ -336,12 +415,27 @@ TournamentPreview previewTournament({
       qualifiers = config.qualifiers;
     }
     if (qualifiers >= 2) {
-      final base = knockoutMatchCount(qualifiers);
-      koMin = config.bestOfThreeFinal ? base + 1 : base;
-      koMax = config.bestOfThreeFinal ? base + 2 : base;
+      if (knockoutSupported(qualifiers)) {
+        for (final e in knockoutMatchesByStage(qualifiers).entries) {
+          final n = config.bestOf(e.key);
+          koMin += e.value * minGames(n);
+          koMax += e.value * n;
+        }
+      }
       if (!knockoutSupported(qualifiers)) {
-        warnings.add('A knockout of $qualifiers teams can\'t be generated yet — for now only 2, 3 '
-            'or 4 qualifying teams are supported.');
+        blockers.add('$qualifiers qualifying teams is too many — a knockout can have at most '
+            '$maxKnockoutTeams teams.');
+      }
+      if (qualifiers > 4 && knockoutSupported(qualifiers)) {
+        final size = knockoutBracketSize(qualifiers);
+        final byes = size - qualifiers;
+        if (byes > 0) {
+          warnings.add(byes == 1
+              ? '$qualifiers teams do not fill the first round, so the top seed gets a bye '
+                  '(skips the first round).'
+              : '$qualifiers teams do not fill the first round, so the top $byes seeds get a bye '
+                  '(skip the first round).');
+        }
       }
       warnings.add('Tie-breaker matches may be added if teams are level at the qualifying cut-off.');
     }
