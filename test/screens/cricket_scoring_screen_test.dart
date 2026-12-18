@@ -91,6 +91,15 @@ Future<void> _tapInSheet(WidgetTester tester, Finder f) async {
 
 Finder _key(String text) => find.widgetWithText(FilledButton, text);
 
+/// Opens the scoring screen's ⋮ menu → Shorten match, and waits for the dialog
+/// (the menu and dialog animations need real frames, not just a few pumps).
+Future<void> _openShorten(WidgetTester tester) async {
+  await _tap(tester, find.byIcon(Icons.more_vert));
+  await tester.pump(const Duration(milliseconds: 500));
+  await _tap(tester, find.text('Shorten match (overs / target)'));
+  await tester.pump(const Duration(milliseconds: 500));
+}
+
 Future<void> _startAndPickBowler(WidgetTester tester) async {
   await _tap(tester, find.text('Start innings'));
   expect(find.text('Who bowls the first over?'), findsOneWidget);
@@ -274,6 +283,91 @@ void main() {
         m = await _match(tester);
         expect(m['status'], 'live');
         expect(m['result'], isNull);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('innings break: shorten the chase and set a revised target, result says so', (tester) async {
+        await _seed();
+        await _pumpScreen(tester, size: size);
+        await _startAndPickBowler(tester);
+        for (var over = 0; over < 2; over++) {
+          for (var i = 0; i < 6; i++) {
+            await _tap(tester, _key('1'));
+          }
+          if (over == 0) await _tap(tester, find.text('B2'));
+        }
+        expect(find.byKey(const ValueKey('chase-need')), findsOneWidget);
+        expect(find.text('Blues need 13 runs in 2 overs.'), findsOneWidget);
+
+        await _tap(tester, find.byKey(const ValueKey('chase-overs-minus')));
+        expect(find.text('Blues need 13 runs in 1 over.'), findsOneWidget);
+        await tester.enterText(find.byKey(const ValueKey('revised-target')), '5');
+        await _settle(tester);
+        expect(find.text('Blues need 5 runs in 1 over.'), findsOneWidget);
+
+        await _tap(tester, find.text('Start innings'));
+        await _tap(tester, find.text('A1'));
+        var m = await _match(tester);
+        final chase = (m['innings'] as List)[1] as Map;
+        expect([chase['maxOvers'], chase['target']], [1, 5]);
+        for (var i = 0; i < 5; i++) {
+          await _tap(tester, _key('1'));
+        }
+        expect(find.text('Match over'), findsOneWidget);
+        expect(find.text('Blues won by 3 wickets (1 ball left, revised target)'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('Shorten match from the menu: first innings cut to 1 over ends after 6 balls', (tester) async {
+        await _seed();
+        await _pumpScreen(tester, size: size);
+        await _startAndPickBowler(tester);
+        await _tap(tester, _key('4'));
+        await _openShorten(tester);
+        expect(find.text('Shorten the match'), findsOneWidget);
+        expect(find.byKey(const ValueKey('shorten-target')), findsNothing); // first innings: no target
+        expect(tester.widget<Text>(find.byKey(const ValueKey('shorten-overs-value'))).data, '2');
+        await _tap(tester, find.byKey(const ValueKey('shorten-overs-minus')));
+        // the minus is now at its floor (1 over; one ball already bowled)
+        expect(tester.widget<IconButton>(find.byKey(const ValueKey('shorten-overs-minus'))).onPressed, isNull);
+        await _tap(tester, find.text('Save'));
+        expect(find.text('Match shortened'), findsOneWidget);
+        expect(((await _match(tester))['innings'] as List).first['maxOvers'], 1);
+
+        for (var i = 0; i < 5; i++) {
+          await _tap(tester, _key('1'));
+        }
+        expect(find.text('Innings break'), findsOneWidget);
+        expect(find.text('Blues need 10 runs in 1 over.'), findsOneWidget); // 4 + 5 = 9, +1
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('Shorten match in the chase: revised target shows in the live chase line', (tester) async {
+        await _seed();
+        await _pumpScreen(tester, size: size);
+        await _startAndPickBowler(tester);
+        for (var over = 0; over < 2; over++) {
+          for (var i = 0; i < 6; i++) {
+            await _tap(tester, _key('1'));
+          }
+          if (over == 0) await _tap(tester, find.text('B2'));
+        }
+        await _tap(tester, find.text('Start innings'));
+        await _tap(tester, find.text('A1'));
+        await _tap(tester, _key('1'));
+        await _openShorten(tester);
+        expect(find.byKey(const ValueKey('shorten-target')), findsOneWidget);
+        await tester.enterText(find.byKey(const ValueKey('shorten-target')), '8');
+        await _settle(tester);
+        await _tap(tester, find.text('Save'));
+        expect(find.text('Match shortened'), findsOneWidget);
+        expect(find.textContaining('need 7 runs'), findsWidgets);
+
+        // …and Back to normal restores the original target.
+        await _openShorten(tester);
+        await _tap(tester, find.text('Back to normal'));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.textContaining('need 12 runs'), findsWidgets);
         expect(tester.takeException(), isNull);
       });
 

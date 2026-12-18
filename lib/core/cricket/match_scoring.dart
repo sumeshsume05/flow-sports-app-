@@ -29,10 +29,23 @@ class InningsStart {
   final String strikerId;
   final String nonStrikerId;
 
-  /// Revised overs for this innings (shortened chase); null = the rules' overs.
+  /// Revised overs for this innings (a shortened match); null = the rules' overs.
   final int? maxOvers;
 
-  const InningsStart({required this.strikerId, required this.nonStrikerId, this.maxOvers});
+  /// Runs the chasing side needs to WIN, when the admin set it by hand for a
+  /// shortened chase (rain, time up). Only the second innings of the match uses
+  /// it; null = the first innings' runs + 1.
+  final int? target;
+
+  const InningsStart({required this.strikerId, required this.nonStrikerId, this.maxOvers, this.target});
+
+  InningsStart copyWith({int? maxOvers, int? target, bool clearOvers = false, bool clearTarget = false}) =>
+      InningsStart(
+        strikerId: strikerId,
+        nonStrikerId: nonStrikerId,
+        maxOvers: clearOvers ? null : (maxOvers ?? this.maxOvers),
+        target: clearTarget ? null : (target ?? this.target),
+      );
 }
 
 /// One innings as stored on the match doc: the openers (an input) plus a
@@ -62,6 +75,7 @@ class InningsRecord {
         'strikerId': start.strikerId,
         'nonStrikerId': start.nonStrikerId,
         'maxOvers': start.maxOvers,
+        'target': start.target,
         'runs': runs,
         'wickets': wickets,
         'legalBalls': legalBalls,
@@ -75,6 +89,7 @@ class InningsRecord {
           strikerId: map['strikerId'] as String? ?? '',
           nonStrikerId: map['nonStrikerId'] as String? ?? '',
           maxOvers: map['maxOvers'] as int?,
+          target: map['target'] as int?,
         ),
         runs: map['runs'] as int? ?? 0,
         wickets: map['wickets'] as int? ?? 0,
@@ -214,7 +229,8 @@ MatchScoringState deriveMatchState({
           strikerId: starts[i].strikerId,
           nonStrikerId: starts[i].nonStrikerId,
           // The second innings of the match and of each super over chases.
-          target: i.isOdd ? views[i - 1].result.runs + 1 : null,
+          // A hand-set (revised) target only applies to the match's own chase.
+          target: i.isOdd ? ((i == 1 ? starts[1].target : null) ?? views[i - 1].result.runs + 1) : null,
           maxOvers: superOver ? superOverOvers : starts[i].maxOvers,
           maxWickets: superOver ? superOverWickets : null,
         ),
@@ -247,6 +263,11 @@ MatchScoringState deriveMatchState({
     firstBattingSide: first,
     teamAName: nameA,
     teamBName: nameB,
+    revisedLabel: starts[1].target != null
+        ? 'revised target'
+        : (starts[0].maxOvers != null || starts[1].maxOvers != null)
+            ? 'shortened match'
+            : null,
   );
   MatchScoringState finished(CricketMatchResult? r, {bool byAdmin = false}) => MatchScoringState(
         phase: ScoringPhase.finished,
