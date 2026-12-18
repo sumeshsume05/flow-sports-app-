@@ -5,6 +5,7 @@ import 'package:flow_sports_app/core/constants.dart';
 import 'package:flow_sports_app/core/cricket/cricket_event.dart';
 import 'package:flow_sports_app/core/cricket/cricket_rules.dart';
 import 'package:flow_sports_app/core/cricket/match_scoring.dart';
+import 'package:flow_sports_app/core/cricket/player_stats.dart';
 import 'package:flow_sports_app/models/match.dart';
 import 'package:flow_sports_app/models/player.dart';
 import 'package:flow_sports_app/screens/admin/cricket_scoring/scoring_controller.dart';
@@ -425,6 +426,35 @@ void main() {
       await pumpEventQueue();
       expect(await c.finish(), isNull);
       expect((await _match())['scoreA'], 16);
+      c.dispose();
+    });
+
+    test('Save Result stores each player\'s line; reopening clears it; re-saving after an edit updates it',
+        () async {
+      final c = await playOut(firstRuns: 2, secondRuns: 1);
+      await c.finish();
+      await pumpEventQueue();
+      var stats = Match.fromFirestore(await db.collection('matches').doc('m1').get()).playerStats!;
+      // Reds scored 12 off 6 balls between the two openers; Blues bowled by b1.
+      expect(stats['a1']![StatKey.runs]! + stats['a2']![StatKey.runs]!, 12);
+      expect(stats['a1']![StatKey.balls]! + stats['a2']![StatKey.balls]!, 6);
+      expect(stats['b1']![StatKey.bowlBalls], 6);
+      expect(stats['b1']![StatKey.runsConceded], 12);
+      // Blues chased 6 off 6 against a1's over.
+      expect(stats['a1']![StatKey.bowlBalls], 6);
+      expect(stats['a1']![StatKey.runsConceded], 6);
+
+      await c.reopen();
+      await pumpEventQueue();
+      expect((await _match())['playerStats'], isNull);
+
+      await c.editBall(c.events.firstWhere((e) => e.seq == 1), _bat(1, 6, boundary: Boundary.six));
+      await pumpEventQueue();
+      await c.finish();
+      stats = Match.fromFirestore(await db.collection('matches').doc('m1').get()).playerStats!;
+      expect(stats['a1']![StatKey.runs]! + stats['a2']![StatKey.runs]!, 16);
+      expect(stats['a1']![StatKey.sixes]! + stats['a2']![StatKey.sixes]!, 1);
+      expect(stats['b1']![StatKey.runsConceded], 16);
       c.dispose();
     });
   });

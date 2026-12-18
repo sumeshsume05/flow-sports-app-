@@ -182,6 +182,13 @@ class Match {
   /// this field first.
   final String? resultType;
 
+  /// Cricket only: each player's batting and bowling line for this match,
+  /// keyed by player id, written when the match is finished (and cleared if it
+  /// is reopened). Feeds the player leaderboards without replaying balls.
+  /// Super-over runs and wickets are never in it. Null for a match finished
+  /// before this existed, a walkover or a no-result.
+  final Map<String, Map<String, int>>? playerStats;
+
   /// Cricket knockout series (Best of 3 / Best of 5). Every game of a series
   /// is its own match; [seriesCode] is the round's code (e.g. 'SF1') shared by
   /// all of them — later rounds name the *series* as their source, so the
@@ -241,6 +248,7 @@ class Match {
     this.liveText,
     this.tieDecision,
     this.resultType,
+    this.playerStats,
     this.seriesCode,
     this.seriesGame,
     this.seriesBestOf,
@@ -296,12 +304,25 @@ class Match {
       liveText: data['liveText'] as String?,
       tieDecision: data['tieDecision'] as String?,
       resultType: data['resultType'] as String?,
+      playerStats: _parsePlayerStats(data['playerStats']),
       seriesCode: data['seriesCode'] as String?,
       seriesGame: data['seriesGame'] as int?,
       seriesBestOf: data['seriesBestOf'] as int?,
       seriesVoid: data['seriesVoid'] as bool? ?? false,
       seriesKeep: data['seriesKeep'] as bool? ?? false,
     );
+  }
+
+  static Map<String, Map<String, int>>? _parsePlayerStats(Object? raw) {
+    if (raw is! Map) return null;
+    return {
+      for (final e in raw.entries)
+        if (e.value is Map)
+          e.key.toString(): {
+            for (final f in (e.value as Map).entries)
+              if (f.value is num) f.key.toString(): (f.value as num).toInt(),
+          },
+    };
   }
 
   Map<String, dynamic> toFirestore() => {
@@ -379,6 +400,7 @@ class Match {
         liveText: liveText,
         tieDecision: tieDecision,
         resultType: resultType,
+        playerStats: playerStats,
         seriesCode: seriesCode,
         seriesGame: seriesGame,
         seriesBestOf: seriesBestOf,

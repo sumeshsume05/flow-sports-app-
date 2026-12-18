@@ -4,6 +4,7 @@ import 'cricket_rules.dart';
 import 'cricket_toss.dart';
 import 'innings_replay.dart';
 import 'match_result.dart';
+import 'player_stats.dart';
 
 /// A logged event together with the innings it belongs to. Event numbers
 /// (`seq`) run across the whole match, so a double tap or two scorers racing
@@ -510,5 +511,7 @@ Map<String, dynamic> resultFields(MatchScoringState state) {
     },
     'resultText': r.text,
     'status': 'completed',
+    // Each player's line, for the leaderboards (main innings only).
+    'playerStats': playerStatsFromState(state),
   };
 }

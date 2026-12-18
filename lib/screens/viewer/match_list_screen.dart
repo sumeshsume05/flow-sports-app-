@@ -59,6 +59,12 @@ class _MatchListScreenState extends State<MatchListScreen> {
                   icon: Icons.leaderboard_outlined,
                   onTap: () => context.push('/standings?sport=${widget.sport}&category=${widget.category}'),
                 ),
+                if (widget.sport == Sport.cricket)
+                  _FilterButton(
+                    label: 'Player stats',
+                    icon: Icons.emoji_events_outlined,
+                    onTap: () => context.push('/stats?sport=${widget.sport}&category=${widget.category}'),
+                  ),
                 _FilterButton(
                   label: 'Bracket',
                   icon: Icons.account_tree_outlined,

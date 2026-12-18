@@ -961,6 +961,7 @@ class FirestoreService {
         'result': null,
         'resultText': null,
         'resultType': null,
+        'playerStats': null,
       });
       for (final e in slotWriteFields(clears).entries) {
         batch.update(_db.collection(matchesCollection).doc(e.key), e.value);
