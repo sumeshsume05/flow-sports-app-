@@ -180,6 +180,34 @@ class _AdminCricketScoringScreenState extends State<AdminCricketScoringScreen> {
     _saidWithUndo('${_c.nameOf(who)} retired${next == null ? '' : ' — ${_c.nameOf(next)} comes in'}');
   }
 
+  /// Rain or time up: change this innings' overs and, in the chase, the target.
+  Future<void> _shorten(InningsView v) async {
+    final r = v.result;
+    final bpo = _c.rules.ballsPerOver;
+    final chase = v.index == 1;
+    final answer = await showDialog<_ShortenAnswer>(
+      context: context,
+      builder: (context) => _ShortenDialog(
+        teamName: _c.teamName(v.battingSide),
+        ballsBowled: r.legalBalls,
+        minOvers: (r.legalBalls / bpo).ceil().clamp(1, _c.rules.overs),
+        maxOvers: _c.rules.overs,
+        startOvers: (r.maxBalls ~/ bpo).clamp(1, _c.rules.overs),
+        startTarget: chase ? r.setup.target : null,
+      ),
+    );
+    if (answer == null) return;
+    final problem = answer.reset
+        ? await _c.reviseInnings(v.index, clearOvers: true, clearTarget: chase)
+        : await _c.reviseInnings(
+            v.index,
+            maxOvers: answer.overs,
+            // Only send the target when it was changed from what is shown now.
+            target: chase && answer.target != null && answer.target != r.setup.target ? answer.target : null,
+          );
+    _say(problem ?? (answer.reset ? 'Back to the normal overs and target' : 'Match shortened'));
+  }
+
   Future<void> _endInnings(MatchScoringState s) async {
     if (s.hasBlockingFlags) {
       _say('Some balls still need review — fix or accept them first.');
@@ -669,8 +697,8 @@ class _AdminCricketScoringScreenState extends State<AdminCricketScoringScreen> {
                   ),
                   PopupMenuButton<String>(
                     icon: const Icon(Icons.more_vert),
-                    onSelected: (v) {
-                      switch (v) {
+                    onSelected: (choice) {
+                      switch (choice) {
                         case 'swap':
                           _fire(_c.addEvent(const CricketEvent.swapStrike(0)));
                           _saidWithUndo('Batters swapped ends');
@@ -683,16 +711,20 @@ class _AdminCricketScoringScreenState extends State<AdminCricketScoringScreen> {
                           _fire(_c.addBall((seq) =>
                               CricketEvent(seq: seq, bowlerId: _bowlerForNext(r), delivery: Delivery.deadBall)));
                           _saidWithUndo('Dead ball recorded — it will be bowled again');
+                        case 'shorten':
+                          _shorten(state.current!);
                         case 'end':
                           _endInnings(state);
                       }
                     },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(value: 'swap', child: Text('Swap batters')),
-                      PopupMenuItem(value: 'bowler', child: Text('Change bowler')),
-                      PopupMenuItem(value: 'retire', child: Text('Retire a batter')),
-                      PopupMenuItem(value: 'dead', child: Text('Dead ball')),
-                      PopupMenuItem(value: 'end', child: Text('End innings')),
+                    itemBuilder: (context) => [
+                      const PopupMenuItem(value: 'swap', child: Text('Swap batters')),
+                      const PopupMenuItem(value: 'bowler', child: Text('Change bowler')),
+                      const PopupMenuItem(value: 'retire', child: Text('Retire a batter')),
+                      const PopupMenuItem(value: 'dead', child: Text('Dead ball')),
+                      if (!state.current!.isSuperOver)
+                        const PopupMenuItem(value: 'shorten', child: Text('Shorten match (overs / target)')),
+                      const PopupMenuItem(value: 'end', child: Text('End innings')),
                     ],
                   ),
                 ],
@@ -941,6 +973,17 @@ class _StartInningsState extends State<_StartInnings> {
   String? _nonStriker;
   bool _starting = false;
 
+  /// Overs for the chase (defaults to what the first innings had) and an
+  /// optional hand-set target, for a match shortened before the chase.
+  int? _chaseOvers;
+  final _targetCtl = TextEditingController();
+
+  @override
+  void dispose() {
+    _targetCtl.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
@@ -953,10 +996,14 @@ class _StartInningsState extends State<_StartInnings> {
     final lineup = side == 'A' ? c.match!.lineupA : c.match!.lineupB;
     _striker ??= lineup.isNotEmpty ? lineup[0] : null;
     _nonStriker ??= lineup.length > 1 ? lineup[1] : null;
-    final target = index.isOdd ? s.innings.last.result.runs + 1 : null;
+    final defaultTarget = index.isOdd ? s.innings.last.result.runs + 1 : null;
+    final typedTarget = index == 1 ? int.tryParse(_targetCtl.text.trim()) : null;
+    final target = (typedTarget != null && typedTarget >= 1) ? typedTarget : defaultTarget;
+    final bpo = c.rules.ballsPerOver;
+    final firstOvers = index == 1 ? s.innings.first.result.maxBalls ~/ bpo : c.rules.overs;
+    final chaseOvers = (_chaseOvers ?? firstOvers).clamp(1, c.rules.overs);
     final soNumber = superOver ? (index - 2) ~/ 2 + 1 : 0;
     final soName = soNumber > 1 ? 'super over $soNumber' : 'the super over';
-    final rules = c.rules;
     final toss = c.match!.toss!;
 
     Widget picker(String label, String? value, ValueChanged<String?> onChanged) => Padding(
@@ -1034,7 +1081,36 @@ class _StartInningsState extends State<_StartInnings> {
                     style: textTheme.titleLarge,
                   ),
                   const SizedBox(height: AppSpacing.xs),
-                  Text('${c.teamName(side)} need $target runs in ${rules.overs} overs.'),
+                  Text('${c.teamName(side)} need $target runs in $chaseOvers ${chaseOvers == 1 ? 'over' : 'overs'}.',
+                      key: const ValueKey('chase-need')),
+                  const SizedBox(height: AppSpacing.sm),
+                  Row(
+                    children: [
+                      const Expanded(child: Text('Overs for the chase')),
+                      IconButton(
+                        key: const ValueKey('chase-overs-minus'),
+                        icon: const Icon(Icons.remove_circle_outline),
+                        onPressed: chaseOvers > 1 ? () => setState(() => _chaseOvers = chaseOvers - 1) : null,
+                      ),
+                      Text('$chaseOvers', key: const ValueKey('chase-overs-value')),
+                      IconButton(
+                        key: const ValueKey('chase-overs-plus'),
+                        icon: const Icon(Icons.add_circle_outline),
+                        onPressed:
+                            chaseOvers < c.rules.overs ? () => setState(() => _chaseOvers = chaseOvers + 1) : null,
+                      ),
+                    ],
+                  ),
+                  TextField(
+                    key: const ValueKey('revised-target'),
+                    controller: _targetCtl,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: 'Revised target (optional)',
+                      helperText: 'Rain or time up? Type the runs needed to win. Empty = $defaultTarget.',
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1080,7 +1156,13 @@ class _StartInningsState extends State<_StartInnings> {
                             try {
                               // Not awaited past the local write: works offline.
                               c
-                                  .startInnings(InningsStart(strikerId: _striker!, nonStrikerId: _nonStriker!))
+                                  .startInnings(InningsStart(
+                                    strikerId: _striker!,
+                                    nonStrikerId: _nonStriker!,
+                                    // Stored only when it differs from the normal overs / target.
+                                    maxOvers: index == 1 && chaseOvers != c.rules.overs ? chaseOvers : null,
+                                    target: index == 1 && typedTarget != null && typedTarget >= 1 ? typedTarget : null,
+                                  ))
                                   .catchError((Object e) => messenger.showSnackBar(SnackBar(content: Text('$e'))));
                             } finally {
                               if (mounted) setState(() => _starting = false);
@@ -1092,6 +1174,107 @@ class _StartInningsState extends State<_StartInnings> {
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+class _ShortenAnswer {
+  final bool reset;
+  final int overs;
+  final int? target;
+
+  const _ShortenAnswer({required this.reset, required this.overs, this.target});
+}
+
+/// "Shorten the match": overs for this innings and, in the chase, the target.
+class _ShortenDialog extends StatefulWidget {
+  final String teamName;
+  final int ballsBowled;
+  final int minOvers;
+  final int maxOvers;
+  final int startOvers;
+
+  /// The chase's current target; null for the first innings (no target field).
+  final int? startTarget;
+
+  const _ShortenDialog({
+    required this.teamName,
+    required this.ballsBowled,
+    required this.minOvers,
+    required this.maxOvers,
+    required this.startOvers,
+    required this.startTarget,
+  });
+
+  @override
+  State<_ShortenDialog> createState() => _ShortenDialogState();
+}
+
+class _ShortenDialogState extends State<_ShortenDialog> {
+  late int _overs = widget.startOvers;
+  late final _targetCtl = TextEditingController(text: widget.startTarget == null ? '' : '${widget.startTarget}');
+
+  @override
+  void dispose() {
+    _targetCtl.dispose();
+    super.dispose();
+  }
+
+  void _done(bool reset) => Navigator.pop(
+        context,
+        _ShortenAnswer(reset: reset, overs: _overs, target: int.tryParse(_targetCtl.text.trim())),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final chase = widget.startTarget != null;
+    return AlertDialog(
+      title: const Text('Shorten the match'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('${widget.teamName} innings: ${widget.ballsBowled} ${widget.ballsBowled == 1 ? 'ball' : 'balls'} bowled so far.'),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            children: [
+              const Expanded(child: Text('Overs for this innings')),
+              IconButton(
+                key: const ValueKey('shorten-overs-minus'),
+                icon: const Icon(Icons.remove_circle_outline),
+                onPressed: _overs > widget.minOvers ? () => setState(() => _overs--) : null,
+              ),
+              Text('$_overs', key: const ValueKey('shorten-overs-value')),
+              IconButton(
+                key: const ValueKey('shorten-overs-plus'),
+                icon: const Icon(Icons.add_circle_outline),
+                onPressed: _overs < widget.maxOvers ? () => setState(() => _overs++) : null,
+              ),
+            ],
+          ),
+          if (chase) ...[
+            const SizedBox(height: AppSpacing.sm),
+            TextField(
+              key: const ValueKey('shorten-target'),
+              controller: _targetCtl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Target (runs needed to win)',
+                helperText: 'Type the revised target. Level on target − 1 is a tie.',
+              ),
+            ),
+          ] else
+            const Padding(
+              padding: EdgeInsets.only(top: AppSpacing.sm),
+              child: Text('The chase starts with the same overs; you can change them at the break.'),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(onPressed: () => _done(true), child: const Text('Back to normal')),
+        FilledButton(onPressed: () => _done(false), child: const Text('Save')),
       ],
     );
   }

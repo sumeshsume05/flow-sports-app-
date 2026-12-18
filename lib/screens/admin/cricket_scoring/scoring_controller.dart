@@ -137,6 +137,52 @@ class CricketScoringController extends ChangeNotifier {
     return _service.saveCricketSummary(matchId, _summary(s, next), markLive: true);
   }
 
+  /// Shortens a main innings (rain, time up): sets its overs and, for the
+  /// chase, optionally the target the batting side needs to WIN. [maxOvers] /
+  /// [target] null = leave as is; [clearOvers] / [clearTarget] go back to the
+  /// normal rules. Returns a message when it can't be done, null on success.
+  Future<String?> reviseInnings(
+    int index, {
+    int? maxOvers,
+    int? target,
+    bool clearOvers = false,
+    bool clearTarget = false,
+  }) async {
+    final m = match;
+    if (m == null || state == null) return 'The match isn\'t loaded yet.';
+    if (m.status == MatchStatus.completed) return 'Reopen the match first.';
+    final current = starts;
+    if (index < 0 || index > 1 || index >= current.length) {
+      return 'Only an innings that has started can be shortened.';
+    }
+    final bpo = rules.ballsPerOver;
+    if (maxOvers != null) {
+      if (maxOvers < 1 || maxOvers > rules.overs) {
+        return 'Overs must be between 1 and ${rules.overs}.';
+      }
+      final bowled = state!.innings[index].result.legalBalls;
+      if (maxOvers * bpo < bowled) {
+        return 'This innings already has $bowled balls bowled — pick at least '
+            '${(bowled / bpo).ceil()} overs.';
+      }
+    }
+    if (target != null) {
+      if (index != 1) return 'A target only applies to the chase.';
+      if (target < 1) return 'The target must be at least 1 run.';
+    }
+    final next = [...current];
+    next[index] = current[index].copyWith(
+      // Back to the rules' overs is stored as "no revision".
+      maxOvers: maxOvers == rules.overs ? null : maxOvers,
+      clearOvers: clearOvers || maxOvers == rules.overs,
+      target: target,
+      clearTarget: clearTarget,
+    );
+    final s = _derive(next, events);
+    await _service.saveCricketSummary(matchId, _summary(s, next));
+    return null;
+  }
+
   /// A tied knockout match whose winner the admin picks by hand ([side] 'A' |
   /// 'B'), or null to take the pick back (a super over is offered again).
   Future<void> decideTie(String? side) {

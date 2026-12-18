@@ -25,6 +25,10 @@ CricketMatchResult? computeMatchResult({
   required String firstBattingSide,
   required String teamAName,
   required String teamBName,
+
+  /// "revised target" / "shortened match" when the admin changed the overs or
+  /// the target by hand; shown in the result text. Null for a normal match.
+  String? revisedLabel,
 }) {
   if (!first.isEnded || !second.isEnded) return null;
   final firstIsA = firstBattingSide == 'A';
@@ -33,18 +37,27 @@ CricketMatchResult? computeMatchResult({
   final firstWinner = firstIsA ? CricketWinner.teamA : CricketWinner.teamB;
   final secondWinner = firstIsA ? CricketWinner.teamB : CricketWinner.teamA;
 
-  if (second.runs > first.runs) {
+  // The chase wins by reaching the target (first innings + 1 unless the admin
+  // revised it), ties by finishing one short, and otherwise falls short.
+  final target = second.setup.target ?? first.runs + 1;
+  final note = revisedLabel;
+  if (second.runs >= target) {
     final wicketsLeft = second.maxWickets - second.wickets;
     final ballsLeft = second.ballsLeft;
-    final tail = ballsLeft > 0 ? ' (${_plural(ballsLeft, 'ball')} left)' : '';
+    final bits = [
+      if (ballsLeft > 0) '${_plural(ballsLeft, 'ball')} left',
+      ?note,
+    ];
+    final tail = bits.isEmpty ? '' : ' (${bits.join(', ')})';
     return CricketMatchResult(
         secondWinner, '$secondName won by ${_plural(wicketsLeft, 'wicket')}$tail');
   }
-  if (second.runs < first.runs) {
+  if (second.runs < target - 1) {
+    final tail = note == null ? '' : ' ($note)';
     return CricketMatchResult(
-        firstWinner, '$firstName won by ${_plural(first.runs - second.runs, 'run')}');
+        firstWinner, '$firstName won by ${_plural(target - 1 - second.runs, 'run')}$tail');
   }
-  return const CricketMatchResult(CricketWinner.tie, 'Match tied');
+  return CricketMatchResult(CricketWinner.tie, note == null ? 'Match tied' : 'Match tied ($note)');
 }
 
 /// Live one-liner for the chasing side: "Team B need 23 runs in 18 balls".
