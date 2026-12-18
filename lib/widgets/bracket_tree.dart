@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 
+import '../core/constants.dart';
 import '../core/design/app_colors.dart';
 import '../core/design/app_radius.dart';
 import '../core/design/app_spacing.dart';
+import '../core/cricket/knockout_series.dart';
 import '../models/match.dart';
 import 'status_badge.dart';
 
@@ -20,11 +22,65 @@ class BracketTree extends StatelessWidget {
 
   const BracketTree({super.key, required this.knockoutMatches, this.onTapMatch});
 
+  /// Cricket names where an empty slot comes from ("Winner of SF1"); badminton's
+  /// bracket keeps its original plain "TBD".
+  bool get _namesSources => knockoutMatches.any((m) => m.sport == Sport.cricket);
+
   Match? _byCode(String code) {
     for (final m in knockoutMatches) {
       if (m.matchCode == code) return m;
     }
     return null;
+  }
+
+  /// True when the bracket has a round [code] — one match, or a series.
+  bool _has(String code) =>
+      knockoutMatches.any((m) => m.matchCode == code || m.seriesCode == code);
+
+  bool _isSeries(String code) => knockoutMatches.any((m) => m.seriesCode == code);
+
+  /// One round of the bracket: a single match box, or — when the round is a
+  /// Best of 3 / 5 — a block with the running score and one box per game.
+  Widget _roundBox(
+    BuildContext context,
+    String code, {
+    String? subtitle,
+    bool highlight = false,
+    bool fromSources = false,
+  }) {
+    final games = gamesOfSeries(code, knockoutMatches);
+    if (games.isEmpty) {
+      final m = _byCode(code);
+      if (m == null) return const SizedBox.shrink();
+      return _BracketBox(
+          match: m, onTap: onTapMatch, subtitle: subtitle, highlight: highlight, fromSources: fromSources);
+    }
+    final status = seriesStatus(games);
+    final title = games.first.label.replaceFirst(RegExp(r' — Game \d+.*$'), '');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          '$title — ${seriesLabel(status.bestOf)} (${status.scoreText})',
+          style: Theme.of(context).textTheme.titleSmall,
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        if (subtitle != null) ...[
+          Text(subtitle, style: Theme.of(context).textTheme.bodySmall, textAlign: TextAlign.center),
+          const SizedBox(height: AppSpacing.xs),
+        ],
+        for (var i = 0; i < games.length; i++) ...[
+          _BracketBox(
+              match: games[i],
+              onTap: onTapMatch,
+              highlight: highlight,
+              fromSources: fromSources,
+              title: 'Game ${games[i].seriesGame ?? i + 1}'),
+          if (i < games.length - 1) const SizedBox(height: AppSpacing.xs),
+        ],
+      ],
+    );
   }
 
   /// Renders the Final slot — a single box normally, or (when the admin
@@ -59,16 +115,87 @@ class BracketTree extends StatelessWidget {
     );
   }
 
+  /// 5-16 team knockouts (codes R16_n / QFn / SFn): drawn round by round, top
+  /// to bottom, since there are too many boxes for the fixed 2/3/4 shapes.
+  bool get _isRoundBased => knockoutMatches.any((m) =>
+      m.matchCode.startsWith('R16_') || m.matchCode.startsWith('QF') || m.matchCode.startsWith('SF'));
+
+  Widget _roundBased(BuildContext context) {
+    final rounds = <(String, String)>[
+      ('R16_', 'Round of 16'),
+      ('QF', 'Quarterfinals'),
+      ('SF', 'Semifinals'),
+    ];
+    final textTheme = Theme.of(context).textTheme;
+    // A round is a match code, or the series code its games share.
+    String roundOf(Match m) => m.seriesCode ?? m.matchCode;
+    // The first round actually played; a team already named in a later match
+    // (its slot came from a seed, not a winner) skipped it with a bye.
+    final firstPrefix = [
+      for (final (prefix, _) in rounds)
+        if (knockoutMatches.any((m) => m.matchCode.startsWith(prefix))) prefix,
+    ].first;
+    final byes = <int, String>{};
+    for (final m in knockoutMatches) {
+      if (m.matchCode.startsWith(firstPrefix)) continue;
+      for (final (source, team) in [(m.teamASource, m.teamA), (m.teamBSource, m.teamB)]) {
+        if (source?.type == 'seed' && team.name != null) byes[source!.seed!] = team.name!;
+      }
+    }
+    final byeNames = (byes.entries.toList()..sort((a, b) => a.key.compareTo(b.key)))
+        .map((e) => e.value)
+        .toList();
+    final sections = <Widget>[];
+    var firstRound = true;
+    for (final (prefix, title) in rounds) {
+      final ms = knockoutMatches.where((m) => m.matchCode.startsWith(prefix)).toList()
+        ..sort((a, b) => a.matchNumber.compareTo(b.matchNumber));
+      if (ms.isEmpty) continue;
+      final codes = <String>[];
+      for (final m in ms) {
+        if (!codes.contains(roundOf(m))) codes.add(roundOf(m));
+      }
+      sections.add(Padding(
+        padding: const EdgeInsets.only(top: AppSpacing.sm, bottom: AppSpacing.xs),
+        child: Text(title, style: textTheme.titleMedium),
+      ));
+      if (firstRound && byeNames.isNotEmpty) {
+        sections.add(Padding(
+          padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+          child: Text('Bye (skip this round): ${byeNames.join(', ')}', style: textTheme.bodySmall),
+        ));
+      }
+      firstRound = false;
+      for (final code in codes) {
+        sections.add(Padding(
+          padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+          child: _roundBox(context, code, fromSources: true),
+        ));
+      }
+      sections.add(Icon(Icons.arrow_downward_rounded, color: Theme.of(context).colorScheme.outline));
+    }
+    final koF1 = _byCode('KOF1');
+    sections.add(Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.xs),
+      child: koF1 != null
+          ? _finalSlot(context, koF1: koF1, koF2: _byCode('KOF2'), koF3: _byCode('KOF3'))
+          : _roundBox(context, 'KOF', highlight: true, fromSources: true),
+    ));
+    return Padding(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: sections),
+    ).animate().fadeIn(duration: 250.ms);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final ko1 = _byCode('KO1');
-    final ko2 = _byCode('KO2');
-    final ko3 = _byCode('KO3');
-    final koF = _byCode('KOF');
-    final koF1 = _byCode('KOF1');
+    final hasKo1 = _has('KO1');
+    final hasKo2 = _has('KO2');
+    final hasKo3 = _has('KO3');
+    final koF1 = _byCode('KOF1'); // badminton's older Best-of-3 Final
     final koF2 = _byCode('KOF2');
     final koF3 = _byCode('KOF3');
-    final hasFinal = koF != null || koF1 != null;
+    final hasFinal = _has('KOF') || koF1 != null;
 
     if (!hasFinal) {
       return Padding(
@@ -83,17 +210,20 @@ class BracketTree extends StatelessWidget {
       );
     }
 
+    if (_isRoundBased) return _roundBased(context);
+
     final arrow = Icon(Icons.arrow_downward_rounded, color: Theme.of(context).colorScheme.outline);
 
     Widget finalBox({String? subtitle}) {
       if (koF1 != null) {
         return _finalSlot(context, koF1: koF1, koF2: koF2, koF3: koF3, subtitle: subtitle);
       }
-      return _BracketBox(match: koF!, onTap: onTapMatch, subtitle: subtitle, highlight: true);
+      return _roundBox(context, 'KOF',
+          subtitle: subtitle, highlight: true, fromSources: _namesSources);
     }
 
     // 2-team shape: just the Final.
-    if (ko1 == null) {
+    if (!hasKo1) {
       return Padding(
         padding: const EdgeInsets.all(AppSpacing.md),
         child: finalBox(),
@@ -101,13 +231,13 @@ class BracketTree extends StatelessWidget {
     }
 
     // 3-team shape: Semifinal (Seeds 2 vs 3) -> Final (Seed 1 had a bye).
-    if (ko2 == null || ko3 == null) {
+    if (!hasKo2 || !hasKo3) {
       return Padding(
         padding: const EdgeInsets.all(AppSpacing.md),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _BracketBox(match: ko1, onTap: onTapMatch, subtitle: 'Winner faces Seed 1 (bye) in the Final'),
+            _roundBox(context, 'KO1', subtitle: 'Winner faces Seed 1 (bye) in the Final'),
             const SizedBox(height: AppSpacing.xs),
             arrow,
             const SizedBox(height: AppSpacing.xs),
@@ -123,19 +253,26 @@ class BracketTree extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: _BracketBox(match: ko1, onTap: onTapMatch)),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(child: _BracketBox(match: ko2, onTap: onTapMatch)),
-            ],
-          ),
+          // Two single matches sit side by side; a series needs the full width
+          // to show its games, so those stack.
+          if (_isSeries('KO1') || _isSeries('KO2')) ...[
+            _roundBox(context, 'KO1'),
+            const SizedBox(height: AppSpacing.sm),
+            _roundBox(context, 'KO2'),
+          ] else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _roundBox(context, 'KO1')),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(child: _roundBox(context, 'KO2')),
+              ],
+            ),
           const SizedBox(height: AppSpacing.xs),
           arrow,
           const SizedBox(height: AppSpacing.xs),
-          _BracketBox(
-              match: ko3, onTap: onTapMatch, subtitle: 'Loser of SF1 vs Winner of SF2 — winner reaches the Final'),
+          _roundBox(context, 'KO3',
+              subtitle: 'Loser of SF1 vs Winner of SF2 — winner reaches the Final', fromSources: _namesSources),
           const SizedBox(height: AppSpacing.xs),
           arrow,
           const SizedBox(height: AppSpacing.xs),
@@ -152,12 +289,34 @@ class _BracketBox extends StatelessWidget {
   final String? subtitle;
   final bool highlight;
 
-  const _BracketBox({required this.match, this.onTap, this.subtitle, this.highlight = false});
+  /// Show "Winner of QF1" instead of "TBD" for a slot that isn't decided yet.
+  final bool fromSources;
+
+  /// Replaces the match's own label (a series block already shows the round's name).
+  final String? title;
+
+  const _BracketBox(
+      {required this.match,
+      this.onTap,
+      this.subtitle,
+      this.highlight = false,
+      this.fromSources = false,
+      this.title});
+
+  String _name(TeamRef team, MatchSource? source) {
+    if (team.name != null) return team.name!;
+    if (fromSources && source?.matchCode != null) {
+      const fixedShape = {'KO1': 'SF1', 'KO2': 'SF2', 'KO3': 'Qualifier'};
+      final code = source!.matchCode!;
+      return '${source.type == 'loser' ? 'Loser' : 'Winner'} of ${fixedShape[code] ?? code.replaceAll('_', ' ')}';
+    }
+    return 'TBD';
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Card(
+    final card = Card(
       color: highlight ? scheme.primary.withValues(alpha: 0.1) : null,
       shape: highlight
           ? RoundedRectangleBorder(
@@ -177,19 +336,19 @@ class _BracketBox extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      match.label,
+                      title ?? match.label,
                       style: Theme.of(context).textTheme.labelLarge,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   const SizedBox(width: AppSpacing.xs),
-                  StatusBadge(status: match.status),
+                  StatusBadge(status: match.status, notNeeded: isGameVoid(match)),
                 ],
               ),
               const SizedBox(height: AppSpacing.xs + 2),
-              _TeamLine(name: match.teamA.name ?? 'TBD', won: match.result == MatchResult.teamA),
-              _TeamLine(name: match.teamB.name ?? 'TBD', won: match.result == MatchResult.teamB),
+              _TeamLine(name: _name(match.teamA, match.teamASource), won: match.result == MatchResult.teamA),
+              _TeamLine(name: _name(match.teamB, match.teamBSource), won: match.result == MatchResult.teamB),
               if (subtitle != null) ...[
                 const SizedBox(height: AppSpacing.xs),
                 Text(subtitle!, style: Theme.of(context).textTheme.bodySmall),
@@ -199,6 +358,8 @@ class _BracketBox extends StatelessWidget {
         ),
       ),
     );
+    // A game nobody needs any more (its series is already won) is dimmed.
+    return isGameVoid(match) ? Opacity(opacity: 0.5, child: card) : card;
   }
 }
 

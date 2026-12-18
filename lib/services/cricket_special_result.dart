@@ -34,6 +34,7 @@ Future<String?> recordWalkover(
   final winnerName =
       (winner == 'A' ? m.teamA.name : m.teamB.name) ?? 'Team $winner';
   var slotWrites = <SlotWrite>[];
+  var voids = <String, bool>{};
   if (m.stage == MatchStage.knockout) {
     final plan = await planKnockoutAdvance(
       service,
@@ -44,11 +45,13 @@ Future<String?> recordWalkover(
     );
     if (plan.problem != null) return plan.problem;
     slotWrites = plan.writes;
+    voids = plan.voids;
   }
   await service.finishCricketMatch(
     m.id,
     resultFields: walkoverFields(winner, winnerName, reason),
     slotWrites: slotWrites,
+    seriesVoids: voids,
   );
   return null;
 }
@@ -58,15 +61,18 @@ Future<String?> recordWalkover(
 Future<String?> undoSpecialResult(FirestoreService service, Match m) async {
   if (m.resultType == null) return 'This match was played to a normal result.';
   var clears = <SlotWrite>[];
+  var voids = <String, bool>{};
   if (m.stage == MatchStage.knockout) {
     final plan = await planKnockoutReopen(service, m);
     if (plan.problem != null) return plan.problem;
     clears = plan.clears;
+    voids = plan.voids;
   }
   await service.reopenCricketMatch(
     m.id,
     clears: clears,
     status: m.innings.isEmpty ? MatchStatus.upcoming : MatchStatus.live,
+    seriesVoids: voids,
   );
   return null;
 }

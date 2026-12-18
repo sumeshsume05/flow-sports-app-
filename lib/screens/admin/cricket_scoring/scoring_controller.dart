@@ -226,6 +226,7 @@ class CricketScoringController extends ChangeNotifier {
     }
     final fields = resultFields(s);
     var slotWrites = <SlotWrite>[];
+    var voids = <String, bool>{};
     if (m.stage == MatchStage.knockout) {
       if (fields['result'] == 'tie') {
         return 'This knockout match is tied and a knockout needs a winner. Play a super over, or pick '
@@ -240,8 +241,10 @@ class CricketScoringController extends ChangeNotifier {
       );
       if (plan.problem != null) return plan.problem;
       slotWrites = plan.writes;
+      voids = plan.voids;
     }
-    await _service.finishCricketMatch(matchId, resultFields: fields, slotWrites: slotWrites);
+    await _service.finishCricketMatch(matchId,
+        resultFields: fields, slotWrites: slotWrites, seriesVoids: voids);
     return null;
   }
 
@@ -250,12 +253,14 @@ class CricketScoringController extends ChangeNotifier {
   Future<String?> reopen() async {
     final m = match!;
     var clears = <SlotWrite>[];
+    var voids = <String, bool>{};
     if (m.stage == MatchStage.knockout) {
       final plan = await planKnockoutReopen(_service, m);
       if (plan.problem != null) return plan.problem;
       clears = plan.clears;
+      voids = plan.voids;
     }
-    await _service.reopenCricketMatch(matchId, clears: clears);
+    await _service.reopenCricketMatch(matchId, clears: clears, seriesVoids: voids);
     return null;
   }
 

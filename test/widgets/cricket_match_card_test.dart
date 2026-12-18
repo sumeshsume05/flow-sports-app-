@@ -55,6 +55,57 @@ Future<void> _pump(WidgetTester tester, Match match) async {
 }
 
 void main() {
+  testWidgets('a not-needed series game says so and shows no reactions', (tester) async {
+    final game = Match(
+      id: 'g5',
+      sport: 'cricket',
+      category: 'boys',
+      season: '2026',
+      stage: MatchStage.knockout,
+      matchNumber: 30,
+      label: 'Final — Game 5',
+      matchCode: 'KOF_G5',
+      teamA: const TeamRef(teamId: 'a', name: 'Reds'),
+      teamB: const TeamRef(teamId: 'b', name: 'Blues'),
+      notifyTopic: '',
+      status: MatchStatus.upcoming,
+      seriesCode: 'KOF',
+      seriesGame: 5,
+      seriesBestOf: 5,
+      seriesVoid: true,
+    );
+    tester.view.physicalSize = const Size(360, 640) * 2;
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MatchCard(match: game))));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('NOT NEEDED'), findsOneWidget);
+    expect(find.text('UPCOMING'), findsNothing);
+    expect(find.text('👍'), findsNothing);
+    // The same game while still needed is a normal upcoming card.
+    final needed = Match(
+      id: 'g4',
+      sport: 'cricket',
+      category: 'boys',
+      season: '2026',
+      stage: MatchStage.knockout,
+      matchNumber: 29,
+      label: 'Final — Game 4',
+      matchCode: 'KOF_G4',
+      teamA: const TeamRef(teamId: 'a', name: 'Reds'),
+      teamB: const TeamRef(teamId: 'b', name: 'Blues'),
+      notifyTopic: '',
+      status: MatchStatus.upcoming,
+      seriesCode: 'KOF',
+      seriesGame: 4,
+      seriesBestOf: 5,
+    );
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: MatchCard(match: needed, showReactions: false))));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('UPCOMING'), findsOneWidget);
+    expect(find.text('NOT NEEDED'), findsNothing);
+  });
+
   testWidgets('upcoming: names and the toss, no scores', (tester) async {
     await _pump(
       tester,

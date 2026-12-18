@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/cricket/cricket_rules.dart';
 import '../../core/cricket/cricket_toss.dart';
+import '../../core/cricket/knockout_series.dart';
 import '../../core/cricket/match_display.dart';
 import '../../core/cricket/match_scoring.dart';
 import '../../core/cricket/setup_guard.dart';
@@ -310,6 +311,14 @@ class _AdminCricketMatchScreenState extends State<AdminCricketMatchScreen> {
     await _record(() => undoSpecialResult(_firestoreService, match), 'Result taken back.');
   }
 
+  /// Switches a "not needed" series game back on, e.g. to play it for fun.
+  Future<void> _playAnyway(Match match) async {
+    await _record(() async {
+      await _firestoreService.updateMatch(match.id, {'seriesVoid': false, 'seriesKeep': true});
+      return null;
+    }, 'This game is back on — you can play it now.');
+  }
+
   static String? _withName(String team, String? warning) => warning == null ? null : '$team: $warning';
 
   @override
@@ -459,6 +468,20 @@ class _AdminCricketMatchScreenState extends State<AdminCricketMatchScreen> {
         children: [
           Text('$nameA  vs  $nameB', style: textTheme.titleLarge),
           const SizedBox(height: AppSpacing.md),
+          if (isGameVoid(match))
+            card('Not needed', [
+              Text(
+                'This series has already been won, so this game does not need to be played. '
+                'It stays here, and nothing is lost.',
+                style: textTheme.bodyMedium,
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.play_arrow_outlined),
+                label: const Text('Play this game anyway'),
+                onPressed: () => _playAnyway(match),
+              ),
+            ]),
           card('Live scoring', [
             if (match.resultText != null)
               Text(match.resultText!, style: textTheme.titleMedium)
@@ -475,7 +498,9 @@ class _AdminCricketMatchScreenState extends State<AdminCricketMatchScreen> {
                   : match.innings.isEmpty
                       ? 'Start scoring'
                       : 'Continue scoring'),
-              onPressed: saved ? () => context.push('/admin/matches/${match.id}/score') : null,
+              onPressed: saved && !isGameVoid(match)
+                  ? () => context.push('/admin/matches/${match.id}/score')
+                  : null,
             ),
             if (saved && match.innings.isNotEmpty && match.status != MatchStatus.completed)
               Padding(
@@ -484,7 +509,7 @@ class _AdminCricketMatchScreenState extends State<AdminCricketMatchScreen> {
                     style: textTheme.bodySmall),
               ),
           ]),
-          if (match.status != MatchStatus.completed || match.resultType != null)
+          if ((match.status != MatchStatus.completed || match.resultType != null) && !isGameVoid(match))
             card('Not played normally?', [
               if (match.resultType != null) ...[
                 Text(

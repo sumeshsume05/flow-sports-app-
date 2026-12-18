@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/constants.dart';
 import '../../core/cricket/cricket_rules.dart';
+import '../../core/cricket/knockout_series.dart';
 import '../../core/cricket/tournament_plan.dart';
 import '../../core/design/app_colors.dart';
 import '../../core/design/app_radius.dart';
@@ -100,7 +101,7 @@ class _CricketPlanScreenState extends State<CricketPlanScreen> {
       final smallest = sizes.isEmpty ? 1 : sizes.reduce((a, b) => a < b ? a : b);
       return (1, smallest.clamp(1, 8));
     }
-    return (2, _teams.length.clamp(2, 8));
+    return (2, _teams.length.clamp(2, maxKnockoutTeams));
   }
 
   /// Keeps qualifiers and wildcards inside what the current sections allow, so
@@ -391,16 +392,15 @@ class _CricketPlanScreenState extends State<CricketPlanScreen> {
                   onChanged: (v) => setState(() => _config = _config.copyWith(wildcards: v)),
                 ),
               const SizedBox(height: AppSpacing.xs),
-              Text('Final', style: textTheme.bodySmall),
-              SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: false, label: Text('Single match')),
-                  ButtonSegment(value: true, label: Text('Best of 3')),
-                ],
-                selected: {_config.bestOfThreeFinal},
-                onSelectionChanged: (s) =>
-                    setState(() => _config = _config.copyWith(bestOfThreeFinal: s.first)),
-              ),
+              if (preview.qualifiers >= 2) ...[
+                Text('Match format for each round', style: textTheme.titleSmall),
+                Text(
+                  'In a Best of 3 or Best of 5 every game is created now. Once a team has won the series, '
+                  'the games nobody needs are marked "not needed" and the winner moves on.',
+                  style: textTheme.bodySmall,
+                ),
+                for (final stage in knockoutStagesFor(preview.qualifiers)) _seriesRow(stage),
+              ],
               if (sectioned && preview.qualifiers >= 2)
                 Padding(
                   padding: const EdgeInsets.only(top: AppSpacing.sm),
@@ -509,6 +509,48 @@ class _CricketPlanScreenState extends State<CricketPlanScreen> {
     );
   }
 
+  Widget _seriesRow(CricketStage stage) {
+    final n = _config.bestOf(stage);
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(stage.label),
+          const SizedBox(height: 4),
+          SegmentedButton<int>(
+            key: ValueKey('series-${stage.name}'),
+            showSelectedIcon: false,
+            segments: [
+              for (final len in seriesLengths)
+                ButtonSegment(value: len, label: Text(len == 1 ? 'Single' : 'Best of $len')),
+            ],
+            selected: {n},
+            onSelectionChanged: (sel) {
+              final next = {..._config.seriesBestOf};
+              if (sel.first <= 1) {
+                next.remove(stage);
+              } else {
+                next[stage] = sel.first;
+              }
+              setState(() => _config = _config.copyWith(seriesBestOf: next));
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// " (Semifinal Best of 3, Final Best of 5)" for the preview, or '' when
+  /// every round is a single match.
+  String _seriesSummary(int qualifiers) {
+    final parts = [
+      for (final st in knockoutStagesFor(qualifiers))
+        if (_config.bestOf(st) > 1) '${st.label} ${seriesLabel(_config.bestOf(st))}',
+    ];
+    return parts.isEmpty ? '' : ' (${parts.join(', ')})';
+  }
+
   Widget _stageRow(CricketStage stage, int overs) {
     final overridden = _config.stageOvers.containsKey(stage);
     final rules = rulesForStage(_defaults, _config, stage);
@@ -584,7 +626,7 @@ class _CricketPlanScreenState extends State<CricketPlanScreen> {
         line('Qualifying teams: ${p.qualifiers}'
             '${_config.sectioned ? ' (${_config.qualifiers} per section${_config.wildcards > 0 ? ' + ${_config.wildcards} wildcard' : ''})' : ''}'),
         line('Knockout matches: ${range(p.knockoutMin, p.knockoutMax)}'
-            '${_config.bestOfThreeFinal ? ' (Best-of-3 Final)' : ''}'),
+            '${_seriesSummary(p.qualifiers)}'),
       ] else
         line('No knockout stage.'),
       line('Total matches: ${range(p.totalMin, p.totalMax)}', weight: FontWeight.w800),

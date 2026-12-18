@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/constants.dart';
+import '../../core/cricket/knockout_bracket.dart';
+import '../../core/cricket/knockout_series.dart';
+import '../../core/cricket/tournament_plan.dart';
 import '../../core/design/app_colors.dart';
 import '../../core/design/app_radius.dart';
 import '../../core/design/app_spacing.dart';
@@ -36,6 +40,10 @@ class _SectionPanel {
   /// who plays whom — the admin must confirm their order before generating.
   final List<List<StandingRow>> seedTies;
 
+  /// The section's whole table, best first — the wildcard candidates are
+  /// whoever is left after the direct qualifiers.
+  final List<StandingRow> standings;
+
   _SectionPanel({
     required this.label,
     required this.section,
@@ -44,6 +52,7 @@ class _SectionPanel {
     required this.chain,
     required this.progress,
     required this.seedTies,
+    this.standings = const [],
   });
 }
 
@@ -52,14 +61,18 @@ class GenerateBracketScreen extends StatefulWidget {
   final String category;
   final String season;
 
-  const GenerateBracketScreen({super.key, required this.sport, required this.category, required this.season});
+  /// Injectable for tests; the real app uses the live Firestore.
+  final FirestoreService? service;
+
+  const GenerateBracketScreen(
+      {super.key, required this.sport, required this.category, required this.season, this.service});
 
   @override
   State<GenerateBracketScreen> createState() => _GenerateBracketScreenState();
 }
 
 class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
-  final _firestoreService = FirestoreService();
+  late final _firestoreService = widget.service ?? FirestoreService();
   List<_SectionPanel>? _panels;
   final Set<int> _schedulingIndexes = {};
   bool _generating = false;
@@ -75,6 +88,32 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
   /// way. Admin-chosen at generation time; baked into which Final matches
   /// get created (see bracket_resolver.dart's _finalGames).
   bool _bestOfThreeFinal = false;
+
+  /// Cricket only: the admin's Tournament Plan, which decides the qualifier
+  /// count, wildcards and Final format (the pickers below are badminton's).
+  CricketTournamentConfig? _plan;
+
+  /// Cricket only: the admin's own order of the combined seed list (team ids),
+  /// or null to use the computed one. Cleared whenever the tables change.
+  List<String>? _seedOverride;
+
+  bool get _planDriven => widget.sport == Sport.cricket;
+
+  int get _wildcards => _planDriven && _panels != null && _panels!.length > 1 ? (_plan?.wildcards ?? 0) : 0;
+
+  /// Whether this plan seeds teams across sections (or a flat league of 5+)
+  /// with the new generator, instead of one of the fixed shapes: the fixed 2,
+  /// 3 and 4 team shapes and 2 sections x 2 qualifiers stay exactly as they were.
+  static bool _combinedSeeding({
+    required bool planDriven,
+    required int sections,
+    required int qualifiers,
+    required int wildcards,
+  }) {
+    if (!planDriven) return false;
+    if (sections > 1) return !(sections == 2 && qualifiers == 2 && wildcards == 0);
+    return qualifiers >= 5;
+  }
 
   /// Existing knockout matches for this category/season, refreshed on every
   /// [_load] — used only to detect whether a best-of-3 Final has split 1-1
@@ -109,6 +148,7 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
     required List<Team> teams,
     required List<Match> leagueMatches,
     required List<Match> tiebreakerMatches,
+    bool combined = false,
   }) {
     final standings =
         computeSportStandings(sport: widget.sport, teams: teams, leagueMatches: leagueMatches);
@@ -141,7 +181,11 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
       candidates: candidates,
       chain: chain,
       progress: leagueProgress(leagueMatches),
-      seedTies: seedDecidingTies(runs, qualifyCount: qualifyCount, sectioned: section != null),
+      // A combined seed list (cricket) confirms level teams itself, across sections.
+      seedTies: combined
+          ? const []
+          : seedDecidingTies(runs, qualifyCount: qualifyCount, sectioned: section != null),
+      standings: standings,
     );
   }
 
@@ -173,26 +217,42 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
     final withSection = teams.where((t) => t.section != null).length;
     final sectioned = withSection > 0 && withSection == teams.length;
 
+    CricketTournamentConfig? plan;
+    if (_planDriven) {
+      plan = await _firestoreService.watchCricketPlan(widget.category, widget.season).first;
+    }
+    final sectionNames = teams.map((t) => t.section).whereType<String>().toSet().toList()..sort();
+    final flatQualifiers = plan?.qualifiers ?? _flatQualifyCount;
+    final sectionQualifiers = plan?.qualifiers ?? 2;
+    final combined = _combinedSeeding(
+      planDriven: _planDriven,
+      sections: sectioned ? sectionNames.length : 1,
+      qualifiers: sectioned ? sectionQualifiers : flatQualifiers,
+      wildcards: sectioned ? (plan?.wildcards ?? 0) : 0,
+    );
+
     List<_SectionPanel> panels;
     if (!sectioned) {
       panels = [
         _buildPanel(
           label: null,
           section: null,
-          qualifyCount: _flatQualifyCount,
+          qualifyCount: flatQualifiers,
+          combined: combined,
           teams: teams,
           leagueMatches: leagueMatches,
           tiebreakerMatches: tiebreakerMatches,
         ),
       ];
     } else {
-      final sections = teams.map((t) => t.section!).toSet().toList()..sort();
+      final sections = sectionNames;
       panels = [
         for (final s in sections)
           _buildPanel(
             label: s,
             section: s,
-            qualifyCount: 2,
+            qualifyCount: sectionQualifiers,
+            combined: combined,
             teams: teams.where((t) => t.section == s).toList(),
             leagueMatches: leagueMatchesForSection(leagueMatches, teams, s),
             tiebreakerMatches: tiebreakerMatches.where((m) => m.section == s).toList(),
@@ -203,6 +263,8 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
     if (mounted) {
       setState(() {
         _panels = panels;
+        _plan = plan;
+        _seedOverride = null;
         _knockoutMatches = knockoutMatches;
       });
     }
@@ -229,6 +291,7 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
       final list = _panels![panelIndex].candidates;
       final row = list.removeAt(rowIndex);
       list.insert(rowIndex - 1, row);
+      _seedOverride = null;
     });
   }
 
@@ -238,6 +301,7 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
     setState(() {
       final row = list.removeAt(rowIndex);
       list.insert(rowIndex + 1, row);
+      _seedOverride = null;
     });
   }
 
@@ -298,6 +362,63 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
     }
   }
 
+  bool get _isCombined {
+    final panels = _panels;
+    if (panels == null || panels.isEmpty) return false;
+    return _combinedSeeding(
+      planDriven: _planDriven,
+      sections: panels.length > 1 || panels[0].label != null ? panels.length : 1,
+      qualifiers: panels[0].qualifyCount,
+      wildcards: _wildcards,
+    );
+  }
+
+  /// Cricket: every qualifier in seed order (section winners, runners-up, …,
+  /// then wildcards), followed by wildcard candidates who missed out. Honours
+  /// the admin's own reorder. [qualified] is how many of [ordered] qualify.
+  ({List<SeedEntry> ordered, int qualified, Seeding base}) _combinedSeedList() {
+    final panels = _panels!;
+    final Seeding base;
+    if (panels.length == 1 && panels[0].label == null) {
+      final p = panels[0];
+      base = Seeding([for (final r in p.candidates.take(p.qualifyCount)) SeedEntry(r, tier: 1)], const []);
+    } else {
+      final direct = <List<StandingRow>>[];
+      final runners = <StandingRow?>[];
+      for (final p in panels) {
+        final d = p.candidates.take(p.qualifyCount).toList();
+        direct.add(d);
+        final ids = d.map((r) => r.teamId).toSet();
+        runners.add(p.standings.where((r) => !ids.contains(r.teamId)).firstOrNull);
+      }
+      base = seedSectionQualifiers(
+        sections: [for (final p in panels) p.label!],
+        direct: direct,
+        runnersUp: runners,
+        wildcards: _wildcards,
+      );
+    }
+    var ordered = [...base.seeds, ...base.out];
+    final override = _seedOverride;
+    if (override != null && override.length == ordered.length) {
+      final byId = {for (final e in ordered) e.teamId: e};
+      if (override.every(byId.containsKey)) ordered = [for (final id in override) byId[id]!];
+    }
+    return (ordered: ordered, qualified: base.seeds.length, base: base);
+  }
+
+  void _moveSeed(int index, int delta) {
+    final list = _combinedSeedList().ordered;
+    final to = index + delta;
+    if (to < 0 || to >= list.length) return;
+    setState(() {
+      final ids = [for (final e in list) e.teamId];
+      final id = ids.removeAt(index);
+      ids.insert(to, id);
+      _seedOverride = ids;
+    });
+  }
+
   void _showBlocked(String text) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
@@ -310,7 +431,20 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
     final panels = _panels;
     if (panels == null) return;
 
-    if (panels.length > 2) {
+    if (_planDriven) {
+      final plan = _plan ?? const CricketTournamentConfig();
+      final sectioned = panels.length > 1 || panels[0].label != null;
+      if (!plan.knockout) {
+        _showBlocked('Your Tournament Plan has no knockout stage. Turn it on in the plan first.');
+        return;
+      }
+      if (plan.sections != (sectioned ? panels.length : 1)) {
+        _showBlocked('Your Tournament Plan has ${plan.sections} '
+            '${plan.sections == 1 ? 'section' : 'sections'} but the teams are in '
+            '${sectioned ? panels.length : 1}. Open the Tournament Plan, fix it and save.');
+        return;
+      }
+    } else if (panels.length > 2) {
       _showBlocked(
           'More than 2 league sections isn\'t supported yet — the knockout bracket is fixed at 4 teams.');
       return;
@@ -326,6 +460,23 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
       if (chain != null && chain.contestedGroup != null && chain.contestedGroupMatches.isNotEmpty) {
         final names = chain.contestedGroup!.map((r) => r.teamName).join(' vs ');
         _showBlocked('${_panelPrefix(panel)}Finish the tie-breaker for $names before generating the bracket.');
+        return;
+      }
+    }
+
+    final combined = _isCombined;
+    if (_planDriven) {
+      final qualifiers = combined ? _combinedSeedList().qualified : panels[0].qualifyCount * panels.length;
+      if (!knockoutSupported(qualifiers)) {
+        _showBlocked(qualifiers > maxKnockoutTeams
+            ? '$qualifiers qualifying teams is too many — a knockout can have at most $maxKnockoutTeams.'
+            : 'A knockout needs at least 2 qualifying teams.');
+        return;
+      }
+      if (combined && panels.length > 1 && _combinedSeedList().qualified < panels.fold<int>(0, (n, p) => n + p.qualifyCount) + (_plan?.wildcards ?? 0)) {
+        _showBlocked('Not enough teams to fill ${_plan?.wildcards ?? 0} wildcard '
+            '${(_plan?.wildcards ?? 0) == 1 ? 'place' : 'places'} — every section needs more '
+            'teams than it qualifies directly.');
         return;
       }
     }
@@ -417,6 +568,33 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
       if (ok != true) return;
     }
 
+    if (combined) {
+      final list = _combinedSeedList();
+      final groups = levelSeedGroups(list.ordered, list.qualified);
+      if (groups.isNotEmpty) {
+        final lines = [
+          for (final g in groups) '${g.map((e) => e.teamName).join(' and ')} are level on points and run rate.',
+        ].join('\n');
+        if (!mounted) return;
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Confirm the seed order'),
+            content: Text('$lines\n\nTheir order decides who plays whom, who gets a bye, or who takes the '
+                'last wildcard place. Use the order shown on this screen? You can change it with the arrows.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Use this order'),
+              ),
+            ],
+          ),
+        );
+        if (ok != true) return;
+      }
+    }
+
     setState(() {
       _generating = true;
       _message = null;
@@ -436,7 +614,55 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
       }
 
       List<Match> matches;
-      if (panels.length == 1) {
+      String? extra;
+      if (combined) {
+        final list = _combinedSeedList();
+        final seeds = list.ordered.take(list.qualified).toList();
+        if (seeds.length <= 4) {
+          final rows = [for (final e in seeds) e.row];
+          matches = switch (seeds.length) {
+            2 => generateKnockoutMatchesForTwo(
+                twoSeeds: rows,
+                sport: widget.sport,
+                category: widget.category,
+                season: widget.season,
+                bestOfThreeFinal: _bestOfThreeFinal),
+            3 => generateKnockoutMatchesForThree(
+                threeSeeds: rows,
+                sport: widget.sport,
+                category: widget.category,
+                season: widget.season,
+                bestOfThreeFinal: _bestOfThreeFinal),
+            _ => generateKnockoutMatches(
+                top4Seeds: rows,
+                sport: widget.sport,
+                category: widget.category,
+                season: widget.season,
+                bestOfThreeFinal: _bestOfThreeFinal),
+          };
+        } else {
+          final bracket = generateKnockoutMatchesGeneric(
+            seeds: [
+              for (final e in seeds)
+                BracketSeed(TeamRef(teamId: e.teamId, name: e.teamName), section: e.section, tier: e.tier),
+            ],
+            sport: widget.sport,
+            category: widget.category,
+            season: widget.season,
+            bestOfThreeFinal: _bestOfThreeFinal,
+          );
+          matches = bracket.matches;
+          final notes = <String>[
+            if (bracket.byes.isNotEmpty)
+              'Bye to the next round: ${bracket.byes.map((t) => t.name).join(', ')}.',
+            if (bracket.sameSectionMatches > 0)
+              '${bracket.sameSectionMatches} first-round '
+                  '${bracket.sameSectionMatches == 1 ? 'match has' : 'matches have'} two teams from the '
+                  'same section — it could not be avoided.',
+          ];
+          extra = notes.isEmpty ? null : notes.join(' ');
+        }
+      } else if (panels.length == 1) {
         // Non-sectioned: admin-chosen qualifier count decides the shape.
         final seeds = panels[0].candidates.take(panels[0].qualifyCount).toList();
         matches = switch (panels[0].qualifyCount) {
@@ -479,9 +705,19 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
           bestOfThreeFinal: _bestOfThreeFinal,
         );
       }
+      // Cricket: rounds the plan plays as Best of 3 / 5 become one match per
+      // game, all created now (the ones nobody needs get marked later).
+      final plan = _plan;
+      if (_planDriven && plan != null) {
+        matches = expandKnockoutSeries(
+          matches,
+          plan.seriesByMatchCode([for (final m in matches) m.matchCode]),
+        );
+      }
       await _firestoreService.addMatchesBatch(matches);
 
-      setState(() => _message = 'Knockout bracket generated! 🏆 On to the playoffs.');
+      setState(() => _message =
+          'Knockout bracket generated! 🏆 On to the playoffs.${extra == null ? '' : ' $extra'}');
     } catch (e) {
       setState(() => _message = '$e');
     } finally {
@@ -503,6 +739,9 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (_planDriven)
+                    _PlanSummaryCard(plan: _plan ?? const CricketTournamentConfig(), panels: panels)
+                  else ...[
                   if (panels.length == 1 && panels[0].label == null) ...[
                     Text('Teams qualifying to the knockout stage', style: textTheme.titleSmall),
                     const SizedBox(height: AppSpacing.xs),
@@ -539,15 +778,25 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
                     onSelectionChanged: (selection) => setState(() => _bestOfThreeFinal = selection.first),
                   ),
                   const SizedBox(height: AppSpacing.lg),
+                  ],
                   for (var p = 0; p < panels.length; p++) ...[
                     _SectionPanelView(
                       panel: panels[p],
+                      planDriven: _planDriven && _isCombined,
                       scheduling: _schedulingIndexes.contains(p),
                       onMoveUp: (row) => _moveUp(p, row),
                       onMoveDown: (row) => _moveDown(p, row),
                       onScheduleTiebreaker: (group, round) => _scheduleTiebreaker(p, group, round),
                     ),
                     if (p < panels.length - 1) const SizedBox(height: AppSpacing.lg),
+                  ],
+                  if (_isCombined && panels.length > 1 || (_isCombined && panels[0].label != null)) ...[
+                    const SizedBox(height: AppSpacing.lg),
+                    _SeedOrderCard(
+                      seeds: _combinedSeedList().ordered,
+                      qualified: _combinedSeedList().qualified,
+                      onMove: _moveSeed,
+                    ),
                   ],
                   const SizedBox(height: AppSpacing.lg),
                   SizedBox(
@@ -602,6 +851,10 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
 /// single-table screen except every "4"/"top 4" is now [panel.qualifyCount].
 class _SectionPanelView extends StatelessWidget {
   final _SectionPanel panel;
+
+  /// Cricket: sections feed one combined seed list, so a section's own header
+  /// must not describe a flat 2/3/4-team bracket.
+  final bool planDriven;
   final bool scheduling;
   final void Function(int rowIndex) onMoveUp;
   final void Function(int rowIndex) onMoveDown;
@@ -609,6 +862,7 @@ class _SectionPanelView extends StatelessWidget {
 
   const _SectionPanelView({
     required this.panel,
+    this.planDriven = false,
     required this.scheduling,
     required this.onMoveUp,
     required this.onMoveDown,
@@ -647,10 +901,13 @@ class _SectionPanelView extends StatelessWidget {
               style: TextStyle(color: AppColors.warningAmber, fontWeight: FontWeight.w600),
             ),
           ),
-        Text('Confirm seed order ${switch (qualifyCount) {
+        Text(planDriven && panel.label != null
+            ? 'Confirm this section\'s order (best first):'
+            : 'Confirm seed order ${switch (qualifyCount) {
           2 => '(Seed 1 vs 2, straight to the Final)',
           3 => '(Seed 1 gets a bye; Seed 2 vs 3 for the other Final spot)',
-          _ => '(Seed 1 vs 2, Seed 3 vs 4)',
+          4 => '(Seed 1 vs 2, Seed 3 vs 4)',
+          _ => '(best first — the top seeds get the byes)',
         }}:', style: textTheme.titleSmall),
         if (hasExtras)
           Padding(
@@ -925,6 +1182,114 @@ class _TiebreakerActionCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+
+/// Cricket: what the Tournament Plan decided, so it is clear where the
+/// qualifier count and Final format come from (they are not picked here).
+class _PlanSummaryCard extends StatelessWidget {
+  final CricketTournamentConfig plan;
+  final List<_SectionPanel> panels;
+
+  const _PlanSummaryCard({required this.plan, required this.panels});
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final sectioned = panels.length > 1 || panels[0].label != null;
+    final direct = sectioned ? plan.qualifiers * panels.length : plan.qualifiers;
+    final wildcards = sectioned ? plan.wildcards : 0;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: AppSpacing.lg),
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('From your Tournament Plan', style: textTheme.titleSmall),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            '${direct + wildcards} teams qualify'
+            '${sectioned ? ' (${plan.qualifiers} per section${wildcards > 0 ? ' + $wildcards wildcard' : ''})' : ''}. '
+            '${_seriesSummary(plan, direct + wildcards)}. '
+            'To change this, edit the plan.',
+            style: textTheme.bodyMedium,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Every round: single match" or "Semifinal Best of 3, Final Best of 5".
+String _seriesSummary(CricketTournamentConfig plan, int teams) {
+  final parts = [
+    for (final st in knockoutStagesFor(teams))
+      if (plan.bestOf(st) > 1) '${st.label} ${seriesLabel(plan.bestOf(st))}',
+  ];
+  return parts.isEmpty ? 'Every round: single match' : 'Rounds: ${parts.join(', ')}';
+}
+
+/// Cricket: the one combined seed list across sections — section winners,
+/// runners-up and so on, then wildcards. The admin can reorder it; the line
+/// shows who is in and who is out.
+class _SeedOrderCard extends StatelessWidget {
+  final List<SeedEntry> seeds;
+  final int qualified;
+  final void Function(int index, int delta) onMove;
+
+  const _SeedOrderCard({required this.seeds, required this.qualified, required this.onMove});
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Knockout seed order', style: textTheme.titleMedium),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          'Section winners first, then runners-up, then wildcards. Seed 1 is the best. Teams from '
+          'the same section are kept apart in the first round where possible.',
+          style: textTheme.bodySmall,
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        for (var i = 0; i < seeds.length; i++) ...[
+          if (i == qualified && i < seeds.length)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+              child: Text('NOT QUALIFYING (wildcard candidates)',
+                  style: textTheme.labelSmall?.copyWith(color: AppColors.warningAmber, letterSpacing: 0.6)),
+            ),
+          Card(
+            color: i >= qualified ? scheme.surfaceContainerHighest : null,
+            child: ListTile(
+              dense: true,
+              leading: CircleAvatar(radius: 14, child: Text(i < qualified ? '${i + 1}' : '—')),
+              title: Text(seeds[i].teamName),
+              subtitle: Text(
+                'Section ${seeds[i].section} · ${seeds[i].wildcard ? 'wildcard' : (seeds[i].tier == 1 ? 'winner' : 'place ${seeds[i].tier}')} · '
+                '${seeds[i].row.points} pts'
+                '${seeds[i].row.nrr == null ? '' : ' · NRR ${seeds[i].row.nrr! >= 0 ? '+' : '−'}${seeds[i].row.nrr!.abs().toStringAsFixed(3)}'}',
+              ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(icon: const Icon(Icons.arrow_upward), onPressed: () => onMove(i, -1)),
+                  IconButton(icon: const Icon(Icons.arrow_downward), onPressed: () => onMove(i, 1)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

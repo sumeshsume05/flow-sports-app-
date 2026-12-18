@@ -6,6 +6,7 @@ import '../core/design/app_colors.dart';
 import '../core/design/app_radius.dart';
 import '../core/design/app_spacing.dart';
 import '../core/utils/relative_time.dart';
+import '../core/cricket/knockout_series.dart';
 import '../models/match.dart';
 import 'cricket_score_block.dart';
 import 'reaction_bar.dart';
@@ -42,7 +43,10 @@ class MatchCard extends StatelessWidget {
     // Championship match — a bold gold/amber treatment, distinct from the
     // primary orange already used all over the rest of the app, so this one
     // card actually stands out at a glance rather than blending in.
-    final isFinal = match.matchCode == 'KOF';
+    // A game nobody needs any more (its series is already won) is shown quietly:
+    // no gold border, no reactions.
+    final notNeeded = isGameVoid(match);
+    final isFinal = baseMatchCode(match.matchCode) == 'KOF' && !notNeeded;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.xs + 2),
@@ -82,7 +86,7 @@ class MatchCard extends StatelessWidget {
                       ),
                     ],
                     const SizedBox(width: AppSpacing.sm),
-                    StatusBadge(status: match.status),
+                    StatusBadge(status: match.status, notNeeded: notNeeded),
                     if (trailing != null) ...[const SizedBox(width: AppSpacing.sm), trailing!],
                   ],
                 ),
@@ -116,7 +120,7 @@ class MatchCard extends StatelessWidget {
                     ],
                   ),
                 ],
-                if (showReactions) ...[
+                if (showReactions && !notNeeded) ...[
                   const SizedBox(height: AppSpacing.sm),
                   ReactionBar(matchId: match.id, counts: match.reactionCounts, compact: true),
                 ],

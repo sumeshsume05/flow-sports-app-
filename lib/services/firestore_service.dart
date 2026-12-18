@@ -925,12 +925,16 @@ class FirestoreService {
     String matchId, {
     required Map<String, dynamic> resultFields,
     required List<SlotWrite> slotWrites,
+    Map<String, bool> seriesVoids = const {},
   }) async {
     try {
       final batch = _db.batch();
       batch.update(_db.collection(matchesCollection).doc(matchId), resultFields);
       for (final e in slotWriteFields(slotWrites).entries) {
         batch.update(_db.collection(matchesCollection).doc(e.key), e.value);
+      }
+      for (final e in seriesVoids.entries) {
+        batch.update(_db.collection(matchesCollection).doc(e.key), {'seriesVoid': e.value});
       }
       await batch.commit();
     } catch (e) {
@@ -948,6 +952,7 @@ class FirestoreService {
     String matchId, {
     required List<SlotWrite> clears,
     MatchStatus status = MatchStatus.live,
+    Map<String, bool> seriesVoids = const {},
   }) async {
     try {
       final batch = _db.batch();
@@ -959,6 +964,9 @@ class FirestoreService {
       });
       for (final e in slotWriteFields(clears).entries) {
         batch.update(_db.collection(matchesCollection).doc(e.key), e.value);
+      }
+      for (final e in seriesVoids.entries) {
+        batch.update(_db.collection(matchesCollection).doc(e.key), {'seriesVoid': e.value});
       }
       await batch.commit();
     } catch (e) {

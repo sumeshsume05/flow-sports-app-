@@ -1,6 +1,7 @@
 import 'package:csv/csv.dart';
 
 import '../../models/match.dart';
+import '../cricket/knockout_series.dart';
 import '../constants.dart';
 
 /// A cell that starts with `=`, `+`, `-` or `@` is run as a formula by
@@ -59,7 +60,7 @@ String buildMatchesCsv(List<Match> matches) {
             MatchResult.tie => 'Tie',
             null => '',
           },
-        m.status.name,
+        isGameVoid(m) ? 'not needed' : m.status.name,
         csvSafe(m.venue ?? ''),
         csvSafe(m.court ?? ''),
       ],

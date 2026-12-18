@@ -87,13 +87,14 @@ void main() {
           sections: [4, 4, 4], config: const CricketTournamentConfig(sections: 3, qualifiers: 2));
       expect(top2.qualifiers, 6);
       expect(top2.totalMin, 23); // 18 + 5
-      expect(top2.warnings.any((w) => w.contains("can't be generated yet")), isTrue);
+      expect(top2.canGenerate, isTrue);
+      expect(top2.warnings.any((w) => w.contains('top 2 seeds get a bye')), isTrue);
     });
 
     test('best-of-3 Final adds 1 to 2 matches and shows as a range', () {
-      final four = preview(4, config: const CricketTournamentConfig(bestOfThreeFinal: true));
+      final four = preview(4, config: const CricketTournamentConfig(seriesBestOf: {CricketStage.finalGame: 3}));
       expect([four.totalMin, four.totalMax], [11, 12]);
-      final two = preview(2, config: const CricketTournamentConfig(qualifiers: 2, bestOfThreeFinal: true));
+      final two = preview(2, config: const CricketTournamentConfig(qualifiers: 2, seriesBestOf: {CricketStage.finalGame: 3}));
       expect([two.knockoutMin, two.knockoutMax], [2, 3]);
     });
 
@@ -122,7 +123,7 @@ void main() {
 
       int count(List<Match> m) => m.length;
       for (final bo3 in [false, true]) {
-        final cfg = CricketTournamentConfig(bestOfThreeFinal: bo3);
+        final cfg = CricketTournamentConfig(seriesBestOf: bo3 ? {CricketStage.finalGame: 3} : {});
         expect(
           count(generateKnockoutMatches(
               top4Seeds: _seeds(4), sport: 'cricket', category: 'boys', season: '2026', bestOfThreeFinal: bo3)),
@@ -240,7 +241,33 @@ void main() {
           [CricketStage.semifinal, CricketStage.qualifier, CricketStage.finalGame]);
       expect(knockoutStagesFor(6),
           [CricketStage.quarterfinal, CricketStage.semifinal, CricketStage.finalGame]);
+      expect(knockoutStagesFor(8),
+          [CricketStage.quarterfinal, CricketStage.semifinal, CricketStage.finalGame]);
+      expect(knockoutStagesFor(9), [
+        CricketStage.roundOf16,
+        CricketStage.quarterfinal,
+        CricketStage.semifinal,
+        CricketStage.finalGame,
+      ]);
       expect(knockoutStagesFor(1), isEmpty);
+    });
+
+    test('knockouts support 2 to 16 teams', () {
+      expect(knockoutSupported(2), isTrue);
+      expect(knockoutSupported(16), isTrue);
+      expect(knockoutSupported(17), isFalse);
+      expect(knockoutSupported(1), isFalse);
+      expect(knockoutBracketSize(5), 8);
+      expect(knockoutBracketSize(8), 8);
+      expect(knockoutBracketSize(9), 16);
+    });
+
+    test('more than 16 qualifiers is blocked, and R16 matches get the Round of 16 stage', () {
+      final big = preview(16,
+          sections: [8, 8], config: const CricketTournamentConfig(sections: 2, qualifiers: 8, wildcards: 1));
+      expect(big.canGenerate, isFalse);
+      expect(big.blockers.any((b) => b.contains('at most 16')), isTrue);
+      expect(cricketStageForMatch(MatchStage.knockout, 'R16_3'), CricketStage.roundOf16);
     });
   });
 
@@ -324,7 +351,7 @@ void main() {
         sections: 3,
         qualifiers: 2,
         wildcards: 1,
-        bestOfThreeFinal: true,
+        seriesBestOf: {CricketStage.finalGame: 3},
         stageOvers: {CricketStage.finalGame: 10, CricketStage.league: 6},
       );
       final back = CricketTournamentConfig.fromMap(cfg.toMap());
@@ -355,7 +382,7 @@ void main() {
     test('league 6 overs, semifinal 8, final 10 — each match is stamped by its own stage', () {
       const defaults = CricketRules.tapeBall();
       const plan = CricketTournamentConfig(
-        bestOfThreeFinal: true,
+        seriesBestOf: {CricketStage.finalGame: 3},
         stageOvers: {CricketStage.semifinal: 8, CricketStage.finalGame: 10},
       );
       final league = generateLeagueMatches(

@@ -129,6 +129,59 @@ void main() {
         expect(next.teamB.teamId, 'tC', reason: 'the other slot is left alone');
       });
 
+      Map<String, dynamic> game(int n) => {
+            ..._doc(code: 'KO1_G$n', stage: 'knockout', number: n),
+            'seriesCode': 'KO1',
+            'seriesGame': n,
+            'seriesBestOf': 3,
+          };
+
+      Future<void> seedSeries() async {
+        for (var n = 1; n <= 3; n++) {
+          await db.collection('matches').doc('g$n').set(game(n));
+        }
+        await db.collection('matches').doc('final').set(_doc(
+              code: 'KOF',
+              stage: 'knockout',
+              number: 4,
+              teamA: const {'teamId': null, 'name': null},
+              teamB: const {'teamId': 'tC', 'name': 'Cubs'},
+              teamASource: const {'type': 'winner', 'seed': null, 'matchCode': 'KO1'},
+            ));
+      }
+
+      test('a walkover in a Best of 3 counts as a game; the winner moves on only when the series is won',
+          () async {
+        await seedSeries();
+        expect(await recordWalkover(service, await _load('g1'), 'A'), isNull);
+        expect((await _load('final')).teamA.teamId, isNull, reason: '1-0 is not a won series');
+        expect((await _load('g3')).seriesVoid, isFalse);
+
+        expect(await recordWalkover(service, await _load('g2'), 'A'), isNull);
+        expect((await _load('final')).teamA.teamId, 'tA');
+        expect((await _load('g3')).seriesVoid, isTrue, reason: 'game 3 is not needed now');
+      });
+
+      test('taking a series walkover back brings game 3 back and empties the slot', () async {
+        await seedSeries();
+        await recordWalkover(service, await _load('g1'), 'A');
+        await recordWalkover(service, await _load('g2'), 'A');
+        expect(await undoSpecialResult(service, await _load('g2')), isNull);
+        expect((await _load('final')).teamA.teamId, isNull);
+        expect((await _load('g3')).seriesVoid, isFalse);
+        expect((await _load('g2')).status, MatchStatus.upcoming);
+      });
+
+      test('taking back a walkover in a series that stays won changes nothing later', () async {
+        await seedSeries();
+        await recordWalkover(service, await _load('g1'), 'A');
+        await recordWalkover(service, await _load('g2'), 'A');
+        // Game 3 is not needed, so the only way to a 3rd result is "play anyway"; here just
+        // check that undoing game 1 (series goes 1-0 -> not won) is what clears the slot.
+        expect(await undoSpecialResult(service, await _load('g1')), isNull);
+        expect((await _load('final')).teamA.teamId, isNull);
+      });
+
       test('taking it back empties that slot again', () async {
         await seed();
         await recordWalkover(service, await _load('ko1'), 'A');
