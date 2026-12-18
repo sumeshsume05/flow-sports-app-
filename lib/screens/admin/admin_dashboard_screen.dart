@@ -619,12 +619,16 @@ class ScorerDashboard extends StatelessWidget {
           const SizedBox(height: AppSpacing.md),
           for (final sport in sports)
             for (final category in Category.all)
-              Card(
-                child: ListTile(
-                  leading: Icon(sportConfig(sport).icon),
-                  title: Text('${categoryLabel(category)} ${sportConfig(sport).label} — matches'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => context.push('/admin/matches?sport=$sport&category=$category'),
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                child: Card(
+                  margin: EdgeInsets.zero,
+                  child: ListTile(
+                    leading: Icon(sportConfig(sport).icon),
+                    title: Text('${categoryLabel(category)} ${sportConfig(sport).label} — matches'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => context.push('/admin/matches?sport=$sport&category=$category'),
+                  ),
                 ),
               ),
         ],

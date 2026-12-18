@@ -123,6 +123,8 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
   List<Match> _knockoutMatches = [];
   bool _schedulingGame3 = false;
 
+  static bool _hasCode(List<Match> matches, String code) => matches.any((m) => m.matchCode == code);
+
   Match? _byCode(String code) {
     for (final m in _knockoutMatches) {
       if (m.matchCode == code) return m;
@@ -266,6 +268,13 @@ class _GenerateBracketScreenState extends State<GenerateBracketScreen> {
         _plan = plan;
         _seedOverride = null;
         _knockoutMatches = knockoutMatches;
+        // Once a bracket exists its Final format is already decided: show
+        // that, not the "Single" default (picking it again would be a lie).
+        if (_hasCode(knockoutMatches, 'KOF1')) {
+          _bestOfThreeFinal = true;
+        } else if (_hasCode(knockoutMatches, 'KOF')) {
+          _bestOfThreeFinal = false;
+        }
       });
     }
   }
