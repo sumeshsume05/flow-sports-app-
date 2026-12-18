@@ -20,6 +20,7 @@ import '../screens/admin/generate_schedule_screen.dart';
 import '../screens/admin/login_screen.dart';
 import '../screens/viewer/bracket_screen.dart';
 import '../screens/viewer/chat_screen.dart';
+import '../screens/viewer/cricket_stats_screen.dart';
 import '../screens/viewer/home_screen.dart';
 import '../screens/viewer/match_detail_screen.dart';
 import '../screens/viewer/match_list_screen.dart';
@@ -91,6 +92,14 @@ GoRouter buildRouter(AuthState authState) {
           GoRoute(
             path: '/standings',
             builder: (context, state) => StandingsScreen(
+              sport: sport(state),
+              category: state.uri.queryParameters['category'] ?? '',
+              season: season(context),
+            ),
+          ),
+          GoRoute(
+            path: '/stats',
+            builder: (context, state) => CricketStatsScreen(
               sport: sport(state),
               category: state.uri.queryParameters['category'] ?? '',
               season: season(context),
